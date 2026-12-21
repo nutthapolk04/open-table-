@@ -93,6 +93,24 @@ exports.getSessionById = async (req, res) => {
             }
         }
 
+        // The public demo link must keep working after someone checks the demo table out:
+        // reopen it with a clean slate (bills are kept), unless its table is in use by a real session.
+        if (session && session.id === 'demo' && session.status !== 'ACTIVE' && demoAllowed()) {
+            const busy = await prisma.session.findFirst({ where: { tableId: session.tableId, status: 'ACTIVE' } });
+            if (!busy) {
+                await prisma.$transaction([
+                    prisma.order.deleteMany({ where: { sessionId: 'demo' } }),
+                    prisma.serviceRequest.deleteMany({ where: { sessionId: 'demo' } }),
+                    prisma.session.update({
+                        where: { id: 'demo' },
+                        data: { status: 'ACTIVE', startTime: new Date(), endTime: null }
+                    }),
+                    prisma.table.update({ where: { id: session.tableId }, data: { status: 'OCCUPIED' } })
+                ]);
+                session = await prisma.session.findUnique({ where: { id: 'demo' }, include: SESSION_INCLUDE });
+            }
+        }
+
         if (!session) return res.status(404).json({ error: 'Session not found', code: 'SESSION_NOT_FOUND' });
 
         res.json(sessionPayload(session));
