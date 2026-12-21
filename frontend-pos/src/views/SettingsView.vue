@@ -229,7 +229,7 @@ const selectTab = (tab: any) => activeTab.value = tab;
                  <div class="mt-8 flex items-center space-x-6">
                     <div class="flex items-center text-slate-600 font-bold text-sm">
                        <Clock class="w-4 h-4 mr-2 opacity-50" />
-                       {{ tier.timeLimit }} min
+                       {{ tier.duration }} min
                     </div>
                  </div>
                </div>

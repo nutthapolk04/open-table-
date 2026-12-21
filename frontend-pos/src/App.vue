@@ -2,7 +2,7 @@
 import { onMounted } from "vue";
 import { useRoute } from "vue-router";
 import { useI18n } from "vue-i18n";
-import { Monitor, RotateCw, LogOut, Globe, ChefHat } from "lucide-vue-next";
+import { Monitor, LogOut, Globe, ChefHat, ClipboardList } from "lucide-vue-next";
 import { usePosStore } from "./stores/pos";
 
 const route = useRoute();
@@ -11,16 +11,17 @@ const store = usePosStore();
 
 onMounted(() => {
   console.log("POS App Initialized - Path:", route.path);
-  store.fetchInitialData();
+  store.refreshAll();
 });
 
 const getPageTitle = () => {
   switch (route.path) {
     case "/tables":
       return t("posModule.tableOverview");
-    case "/order":
-      return t("posModule.title");
+    case "/queue":
+      return t("queue.title");
     default:
+      if (route.path.startsWith("/order")) return t("posModule.title");
       return t("posModule.title");
   }
 };
@@ -29,9 +30,7 @@ const toggleLanguage = () => {
   locale.value = locale.value === "en" ? "th" : "en";
 };
 
-const handleSync = () => {
-  store.fetchInitialData();
-};
+
 </script>
 
 <template>
@@ -49,6 +48,13 @@ const handleSync = () => {
         <router-link to="/tables" class="w-14 h-14 rounded-2xl flex items-center justify-center transition-all group relative" :class="route.path.startsWith('/tables') || route.path.startsWith('/order') ? 'bg-indigo-600 text-white shadow-lg' : 'text-slate-500 hover:bg-slate-800 hover:text-slate-300'">
           <Monitor class="w-6 h-6" />
           <div class="absolute left-full ml-4 px-3 py-1.5 bg-slate-900 text-white text-[10px] font-bold rounded-lg opacity-0 group-hover:opacity-100 pointer-events-none transition-opacity whitespace-nowrap z-50 shadow-xl border border-slate-700">POS SYSTEM</div>
+        </router-link>
+
+        <router-link to="/queue" :aria-label="t('queue.title')" class="w-14 h-14 rounded-2xl flex items-center justify-center transition-all group relative" :class="route.path === '/queue' ? 'bg-indigo-600 text-white shadow-lg' : 'text-slate-500 hover:bg-slate-800 hover:text-slate-300'">
+          <ClipboardList class="w-6 h-6" aria-hidden="true" />
+          <span v-if="store.pendingItemCount > 0" data-test="queue-badge" class="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-rose-500 text-white text-[10px] font-black flex items-center justify-center border-2 border-[#1e2235]" :class="store.newOrderSignal ? 'animate-pulse' : ''">{{ store.pendingItemCount }}<span class="sr-only"> {{ t('queue.pendingSr') }}</span></span>
+          <span v-if="store.openRequestCount > 0" data-test="request-badge" class="absolute -bottom-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-amber-400 text-slate-900 text-[10px] font-black flex items-center justify-center border-2 border-[#1e2235]">{{ store.openRequestCount }}<span class="sr-only"> {{ t('queue.serviceRequests') }}</span></span>
+          <div class="absolute left-full ml-4 px-3 py-1.5 bg-slate-900 text-white text-[10px] font-bold rounded-lg opacity-0 group-hover:opacity-100 pointer-events-none transition-opacity whitespace-nowrap z-50 shadow-xl border border-slate-700">{{ t('queue.title') }}</div>
         </router-link>
 
         <router-link to="/kitchen" class="w-14 h-14 rounded-2xl flex items-center justify-center transition-all group relative" :class="route.path === '/kitchen' ? 'bg-indigo-600 text-white shadow-lg' : 'text-slate-500 hover:bg-slate-800 hover:text-slate-300'">

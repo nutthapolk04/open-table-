@@ -1,17 +1,30 @@
 <!-- <script> tag here -->
 <script setup lang="ts">
 /// <reference types="vite/client" />
-import { ref, computed, watch, onMounted } from "vue";
+import { ref, computed, watch, onMounted, onUnmounted } from "vue";
 import { useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
-import { Monitor, UserPlus, Receipt, Share2, Printer, QrCode, ArrowRightLeft, GitMerge, X, Users, Sparkles, Minus, Plus, Bell, Info, Check, Library } from "lucide-vue-next";
+import { Monitor, UserPlus, Receipt, Share2, Printer, QrCode, ArrowRightLeft, GitMerge, X, Users, Sparkles, Minus, Plus, Bell, Info, Check, Library, ClipboardList, Utensils, Timer } from "lucide-vue-next";
 import QrcodeVue from "qrcode.vue";
 import { usePosStore } from "../stores/pos";
 import CheckoutModal from "../components/CheckoutModal.vue";
+import { remainingMsFor, formatDuration } from "../utils/session";
+import { useErrorText } from "../composables/useErrorText";
+import { parseApiError } from "../utils/api-error";
 
 const router = useRouter();
 const store = usePosStore();
 const { t } = useI18n();
+const errorText = useErrorText();
+
+const now = ref(Date.now());
+let clock: number | null = null;
+onMounted(() => {
+  clock = window.setInterval(() => (now.value = Date.now()), 15000);
+});
+onUnmounted(() => {
+  if (clock) clearInterval(clock);
+});
 
 const getStatusColor = (status: string) => {
   switch (status) {
@@ -42,12 +55,15 @@ const setActiveTable = (id: string | null) => {
   store.setActiveTable(id);
 };
 
+// Open-table choice: buffet (with a tier) or à la carte (no tier).
+const openMode = ref<"BUFFET" | "A_LA_CARTE">("BUFFET");
 const selectedTierId = ref<string | null>(null);
 
 watch(() => store.tiers, (newTiers) => {
-  if (newTiers.length > 0 && !selectedTierId.value) {
+  if (newTiers.length > 0 && !newTiers.some((x) => x.id === selectedTierId.value)) {
     selectedTierId.value = newTiers[0].id;
   }
+  if (newTiers.length === 0) openMode.value = "A_LA_CARTE";
 }, { immediate: true });
 
 const showNotification = (msg: string, type: 'success' | 'error' | 'warning' = 'error') => {
@@ -61,14 +77,19 @@ const showConfirm = (title: string, message: string, onConfirm: () => void) => {
 };
 
 const openTable = async () => {
-  if (activeTable.value) {
-    try {
-      if (!selectedTierId.value && store.tiers.length > 0) {
-        selectedTierId.value = store.tiers[0].id;
-      }
-      await store.openTable(activeTable.value.id, pax.value, selectedTierId.value || undefined);
-    } catch (err: any) {
-      showNotification("ไม่สามารถเปิดโต๊ะได้: " + err, 'error');
+  if (!activeTable.value) return;
+  const tierId = openMode.value === "BUFFET" ? selectedTierId.value : null;
+  if (openMode.value === "BUFFET" && !tierId) {
+    showNotification(t("session.pickTier"), 'warning');
+    return;
+  }
+  try {
+    await store.openTable(activeTable.value.id, pax.value, tierId);
+  } catch (err) {
+    if (parseApiError(err).code === "TABLE_OCCUPIED") {
+      showNotification(t("errors.TABLE_OCCUPIED"), 'warning');
+    } else {
+      showNotification(t("session.openFailed") + ": " + errorText(err), 'error');
     }
   }
 };
@@ -89,9 +110,8 @@ const openCheckout = () => {
 };
 
 const handleCheckoutSuccess = () => {
-  if (activeTable.value) {
-    store.checkoutTable(activeTable.value.id);
-  }
+  // The server already closed the session and billed it; just reload.
+  void store.refreshAll();
 };
 
 const copyOrderLink = () => {
@@ -114,13 +134,10 @@ const tablesByZoneAll = computed(() => {
   return groups;
 });
 
-const orderTotal = computed(() => {
-  if (!activeTable.value?.orders) return 0;
-  return activeTable.value.orders.reduce(
-    (sum, item) => sum + item.price * item.qty,
-    0,
-  );
-});
+const orderTotal = computed(() =>
+  (activeTable.value?.orders ?? []).reduce((sum, line) => sum + line.total, 0),
+);
+const remaining = computed(() => (activeTable.value ? remainingMsFor(activeTable.value, now.value) : null));
 
 const tablesByZone = computed(() => {
   const groups: Record<string, any[]> = {};
@@ -366,15 +383,36 @@ const cleanTable = async () => {
               <span>{{ t("posModule.openTable") }}</span>
             </button>
             <div class="grid grid-cols-1 gap-4">
+              <fieldset class="p-4 bg-slate-50 rounded-xl border border-slate-200">
+                <legend class="sr-only">{{ t("session.mode") }}</legend>
+                <p class="text-[10px] text-slate-400 mb-2 font-black uppercase tracking-widest" aria-hidden="true">{{ t("session.mode") }}</p>
+                <div class="grid grid-cols-2 gap-2">
+                  <label class="flex items-center justify-center text-center px-2 py-3 rounded-lg border-2 text-xs font-black cursor-pointer transition-colors focus-within:ring-2 focus-within:ring-indigo-300" :class="[openMode === 'BUFFET' ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-slate-200 bg-white text-slate-500', store.tiers.length === 0 ? 'opacity-40 cursor-not-allowed' : '']">
+                    <input v-model="openMode" type="radio" name="open-mode" value="BUFFET" class="sr-only" :disabled="store.tiers.length === 0" />
+                    {{ t("session.buffetOption") }}
+                  </label>
+                  <label class="flex items-center justify-center text-center px-2 py-3 rounded-lg border-2 text-xs font-black cursor-pointer transition-colors focus-within:ring-2 focus-within:ring-indigo-300" :class="openMode === 'A_LA_CARTE' ? 'border-indigo-600 bg-indigo-600 text-white' : 'border-slate-200 bg-white text-slate-500'">
+                    <input v-model="openMode" type="radio" name="open-mode" value="A_LA_CARTE" class="sr-only" />
+                    {{ t("session.alacarteOption") }}
+                  </label>
+                </div>
+                <div v-if="openMode === 'BUFFET'" class="mt-3">
+                  <label for="tier-select" class="block text-[10px] text-slate-400 mb-1 font-black uppercase tracking-widest">{{ t("posModule.buffetTier") }}</label>
+                  <select id="tier-select" v-model="selectedTierId" class="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-sm font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                    <option v-for="tier in store.tiers" :key="tier.id" :value="tier.id">{{ tier.name }} · ฿{{ tier.price }} · {{ tier.duration }} min</option>
+                  </select>
+                </div>
+                <p v-else class="mt-3 text-[11px] text-slate-500">{{ t("session.alacarteHint") }}</p>
+              </fieldset>
 
               <div class="p-4 bg-slate-50 rounded-xl border border-slate-200">
                 <p class="text-[10px] text-slate-400 mb-2 font-black uppercase tracking-widest">{{ t("posModule.adults") }}</p>
                 <div class="flex items-center justify-between bg-white p-2 rounded-lg border border-slate-100">
-                    <button @click="pax > 1 ? pax-- : null" class="w-10 h-10 rounded-lg flex items-center justify-center text-slate-400 hover:text-indigo-600 transition-colors">
+                    <button type="button" :aria-label="t('order.decrease')" @click="pax > 1 ? pax-- : null" class="w-10 h-10 rounded-lg flex items-center justify-center text-slate-400 hover:text-indigo-600 transition-colors">
                       <Minus class="w-5 h-5" />
                     </button>
                     <span class="text-2xl font-black text-slate-800">{{ pax }}</span>
-                    <button @click="pax++" class="w-10 h-10 rounded-lg flex items-center justify-center text-slate-400 hover:text-indigo-600 transition-colors">
+                    <button type="button" :aria-label="t('order.increase')" @click="pax++" class="w-10 h-10 rounded-lg flex items-center justify-center text-slate-400 hover:text-indigo-600 transition-colors">
                       <Plus class="w-5 h-5" />
                     </button>
                 </div>
@@ -407,15 +445,29 @@ const cleanTable = async () => {
               <Library class="w-4 h-4" />
               <span>รวมบิล</span>
             </button>
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="inline-flex items-center gap-1.5 text-xs font-black px-2.5 py-1 rounded-lg" :class="activeTable.mode === 'BUFFET' ? 'bg-emerald-600 text-white' : 'bg-slate-700 text-white'">
+                <Utensils class="w-3.5 h-3.5" aria-hidden="true" />
+                {{ activeTable.mode === "BUFFET" ? `${t("session.buffet")} · ${activeTable.tierName ?? ""}` : t("session.alacarte") }}
+              </span>
+              <span v-if="remaining !== null" class="inline-flex items-center gap-1.5 text-xs font-black px-2.5 py-1 rounded-lg" :class="remaining === 0 ? 'bg-rose-600 text-white' : 'bg-indigo-50 text-indigo-700 border border-indigo-200'">
+                <Timer class="w-3.5 h-3.5" aria-hidden="true" />
+                {{ remaining === 0 ? t("session.timeUp") : t("session.remaining", { time: formatDuration(remaining) }) }}
+              </span>
+            </div>
+            <router-link v-if="activeTable.pendingCount > 0" to="/queue" class="px-4 py-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-black flex items-center justify-between hover:bg-amber-100">
+              <span class="flex items-center gap-2"><ClipboardList class="w-4 h-4" aria-hidden="true" />{{ t("order.pendingBanner", { n: activeTable.pendingCount }) }}</span>
+              <span class="underline">{{ t("order.openQueue") }}</span>
+            </router-link>
             <div class="p-6 bg-indigo-50 rounded-2xl border border-indigo-100">
               <div class="flex justify-between items-center mb-4">
                 <span class="text-sm font-medium text-indigo-700">{{ t("posModule.orderSummary") }}</span>
                 <span class="text-lg font-bold text-indigo-800">฿{{ orderTotal }}</span>
               </div>
               <div v-if="activeTable?.orders && activeTable?.orders.length > 0" class="space-y-2 max-h-40 overflow-y-auto pr-2">
-                <div v-for="item in activeTable?.orders" :key="item.id" class="flex justify-between text-xs text-indigo-600/80">
+                <div v-for="item in activeTable?.orders" :key="item.key" class="flex justify-between text-xs text-indigo-600/80">
                   <span class="truncate pr-2 w-3/4">{{ item.qty }}x {{ item.name }}</span>
-                  <span>฿{{ item.price * item.qty }}</span>
+                  <span>{{ item.isBuffetItem ? t("queue.buffet") : `฿${item.total}` }}</span>
                 </div>
               </div>
               <div v-else class="text-sm text-indigo-400/70 py-4 text-center italic">{{ t("posModule.noItemsOrdered") }}</div>
