@@ -82,6 +82,7 @@ model Session {
   orders       Order[]
   bills           Bill[]
   serviceRequests ServiceRequest[]
+  devices         SessionDevice[]
   createdAt    DateTime    @default(now())
   updatedAt    DateTime    @updatedAt
 }
@@ -150,4 +151,18 @@ model ServiceRequest {
   resolvedAt DateTime?
   createdAt  DateTime  @default(now())
   updatedAt  DateTime  @updatedAt
+}
+
+// A phone that opened the table link. Phones joining after the grace period wait for the cashier.
+model SessionDevice {
+  id        String    @id @default(uuid())
+  sessionId String
+  session   Session   @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  deviceId  String
+  status    String    @default("PENDING") // PENDING, APPROVED, REJECTED
+  decidedAt DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@unique([sessionId, deviceId])
 }

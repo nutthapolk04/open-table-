@@ -131,3 +131,41 @@ describe('makeBillNo', () => {
         assert.equal(o.makeBillNo(new Date(2026, 11, 21), 7), 'BILL202612210007');
     });
 });
+
+describe('table device join', () => {
+    const opened = new Date('2026-12-21T12:00:00Z');
+    const session = { id: 's1', startTime: opened };
+    const at = (min) => new Date(opened.getTime() + min * 60000);
+
+    it('trusts phones that join within the grace period', () => {
+        assert.equal(o.initialDeviceStatus(session, at(0), 15), 'APPROVED');
+        assert.equal(o.initialDeviceStatus(session, at(15), 15), 'APPROVED');
+    });
+
+    it('makes later phones wait for the cashier (e.g. an old link opened in the evening)', () => {
+        assert.equal(o.initialDeviceStatus(session, at(16), 15), 'PENDING');
+        assert.equal(o.initialDeviceStatus(session, at(6 * 60), 15), 'PENDING');
+    });
+
+    it('a grace period of 0 means every phone needs approval', () => {
+        assert.equal(o.initialDeviceStatus(session, at(0.5), 0), 'PENDING');
+    });
+
+    it('always lets the public demo table in', () => {
+        assert.equal(o.initialDeviceStatus({ id: 'demo', startTime: opened }, at(600), 15), 'APPROVED');
+    });
+
+    it('reads the grace period from env with a safe default', () => {
+        assert.equal(o.joinGraceMinutes(undefined), 15);
+        assert.equal(o.joinGraceMinutes('abc'), 15);
+        assert.equal(o.joinGraceMinutes('-1'), 15);
+        assert.equal(o.joinGraceMinutes('5'), 5);
+    });
+
+    it('accepts only reasonable device ids', () => {
+        assert.ok(o.isValidDeviceId('3f2c9a10-1b2c-4d5e-8f90-123456789abc'));
+        assert.ok(!o.isValidDeviceId('short'));
+        assert.ok(!o.isValidDeviceId('has space in it'));
+        assert.ok(!o.isValidDeviceId(42));
+    });
+});

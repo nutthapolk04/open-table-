@@ -158,6 +158,15 @@ export interface ServiceRequest {
   table?: TableRef;
 }
 
+export interface DeviceRequest {
+  id: string;
+  sessionId?: string;
+  deviceId: string;
+  status?: string;
+  createdAt: string;
+  session?: { id?: string; table: TableRef };
+}
+
 export interface BillLine {
   menuId: string;
   name: string;
@@ -260,6 +269,7 @@ export const usePosStore = defineStore("pos", {
     socketConnected: false,
     pendingOrders: [] as PendingOrder[],
     serviceRequests: [] as ServiceRequest[],
+    deviceRequests: [] as DeviceRequest[],
     kitchenItems: [] as KitchenItem[],
     /** bumps on every new customer order -> views flash / animate */
     newOrderSignal: 0,
@@ -270,6 +280,7 @@ export const usePosStore = defineStore("pos", {
     pendingItemCount: (state) =>
       state.pendingOrders.reduce((sum, o) => sum + o.items.length, 0),
     openRequestCount: (state) => state.serviceRequests.length,
+    deviceRequestCount: (state) => state.deviceRequests.length,
   },
   actions: {
     // ---------------------------------------------------------- loading ----
@@ -377,6 +388,7 @@ export const usePosStore = defineStore("pos", {
         this.fetchInitialData(),
         this.fetchPending(),
         this.fetchServiceRequests(),
+        this.fetchDeviceRequests(),
         this.fetchKitchenItems(),
       ]);
     },
@@ -405,6 +417,14 @@ export const usePosStore = defineStore("pos", {
         this.serviceRequests = res.data;
       } catch (e) {
         console.warn("Failed to fetch service requests", e);
+      }
+    },
+    async fetchDeviceRequests() {
+      try {
+        const res = await api.get<DeviceRequest[]>("/device-requests");
+        this.deviceRequests = res.data;
+      } catch (e) {
+        console.warn("Failed to fetch device requests", e);
       }
     },
     async fetchKitchenItems() {
@@ -462,6 +482,22 @@ export const usePosStore = defineStore("pos", {
         refresh();
       });
       socket.on("service-request:resolved", refresh);
+
+      socket.on("device-request:created", (req?: DeviceRequest) => {
+        if (req?.id && !this.deviceRequests.some((r) => r.id === req.id)) {
+          this.deviceRequests = [...this.deviceRequests, req];
+          // payload may lack the table; reload to be sure it resolves
+          if (!req.session?.table) refresh();
+        } else if (!req?.id) {
+          refresh();
+        }
+        playBeep("request");
+        this.newOrderSignal++;
+      });
+      socket.on("device-request:resolved", (req?: { id?: string }) => {
+        if (req?.id) this.deviceRequests = this.deviceRequests.filter((r) => r.id !== req.id);
+        else refresh();
+      });
     },
 
     setActiveTable(id: string | null) {
@@ -526,6 +562,22 @@ export const usePosStore = defineStore("pos", {
       } catch (err) {
         throw new PosApiError(parseApiError(err));
       }
+    },
+
+    async decideDevice(id: string, action: "approve" | "reject") {
+      try {
+        await api.patch(`/device-requests/${id}/${action}`);
+        this.deviceRequests = this.deviceRequests.filter((r) => r.id !== id);
+      } catch (err) {
+        void this.fetchDeviceRequests();
+        throw new PosApiError(parseApiError(err));
+      }
+    },
+    approveDevice(id: string) {
+      return this.decideDevice(id, "approve");
+    },
+    rejectDevice(id: string) {
+      return this.decideDevice(id, "reject");
     },
 
     async fetchSessionMenu(sessionId: string): Promise<SessionMenu> {

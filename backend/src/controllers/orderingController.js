@@ -21,6 +21,7 @@ const {
     emitSessionUpdated,
     sendError,
 } = require('../services/sessionStore');
+const { deviceIdFrom, requireApprovedDevice } = require('./deviceController');
 
 const ITEM_INCLUDE = {
     menu: true,
@@ -77,6 +78,7 @@ exports.placeOrder = async (req, res) => {
     try {
         if (typeof sessionId !== 'string' || !sessionId) throw new OrderingError('SESSION_NOT_FOUND', 'sessionId is required', 400);
         const session = await requireSession(prisma, sessionId);
+        if (orderedBy === ORDERED_BY.CUSTOMER) await requireApprovedDevice(prisma, io, session, deviceIdFrom(req));
         const menuIds = Array.isArray(items) ? items.map((i) => i && i.menuId).filter((id) => typeof id === 'string') : [];
         const [menus, ids] = await Promise.all([
             prisma.menu.findMany({ where: { id: { in: menuIds } } }),
@@ -303,6 +305,8 @@ exports.requestService = async (req, res) => {
     const prisma = req.app.get('prisma');
     const io = req.app.get('io');
     try {
+        const session = await requireSession(prisma, req.params.id);
+        await requireApprovedDevice(prisma, io, session, deviceIdFrom(req));
         const { request, created } = await createServiceRequest(prisma, io, req.params.id, req.body && req.body.type, req.body && req.body.note);
         res.status(created ? 201 : 200).json(request);
     } catch (error) {

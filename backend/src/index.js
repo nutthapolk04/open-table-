@@ -3,7 +3,6 @@ const http = require('http');
 const { Server } = require('socket.io');
 const app = require('./app');
 const { PrismaClient } = require('@prisma/client');
-const { createServiceRequest } = require('./controllers/orderingController');
 
 const prisma = new PrismaClient();
 const server = http.createServer(app);
@@ -25,16 +24,6 @@ io.on('connection', (socket) => {
         console.log(`Socket joined session-${sessionId}`);
     });
 
-    // Legacy customer button: the old customer app emits this instead of calling the REST endpoint.
-    socket.on('call-staff', async (payload) => {
-        const sessionId = payload && payload.sessionId;
-        if (typeof sessionId !== 'string') return;
-        try {
-            await createServiceRequest(prisma, io, sessionId, 'CALL_STAFF');
-        } catch (error) {
-            console.error('call-staff failed:', error.message);
-        }
-    });
 
     socket.on('disconnect', () => {
         console.log('User disconnected');

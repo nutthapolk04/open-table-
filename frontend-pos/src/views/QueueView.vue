@@ -9,6 +9,7 @@ import { minutesSince } from "../utils/session";
 import { parseApiError } from "../utils/api-error";
 import CancelReasonModal from "../components/CancelReasonModal.vue";
 import ServiceRequestsPanel from "../components/ServiceRequestsPanel.vue";
+import JoinRequestsPanel from "../components/JoinRequestsPanel.vue";
 
 const store = usePosStore();
 const { t } = useI18n();
@@ -302,7 +303,8 @@ const confirmCancel = async (reason: string) => {
         </div>
       </section>
 
-      <aside class="xl:sticky xl:top-8">
+      <aside class="xl:sticky xl:top-8 space-y-6">
+        <JoinRequestsPanel :now="now" />
         <ServiceRequestsPanel :now="now" />
       </aside>
     </div>

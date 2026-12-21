@@ -101,6 +101,7 @@ exports.getSessionById = async (req, res) => {
                 await prisma.$transaction([
                     prisma.order.deleteMany({ where: { sessionId: 'demo' } }),
                     prisma.serviceRequest.deleteMany({ where: { sessionId: 'demo' } }),
+                    prisma.sessionDevice.deleteMany({ where: { sessionId: 'demo' } }),
                     prisma.session.update({
                         where: { id: 'demo' },
                         data: { status: 'ACTIVE', startTime: new Date(), endTime: null }

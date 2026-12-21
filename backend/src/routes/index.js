@@ -6,6 +6,7 @@ const sessionController = require('../controllers/sessionController');
 const debugController = require('../controllers/debugController');
 const qrController = require('../controllers/qrController');
 const orderingController = require('../controllers/orderingController');
+const deviceController = require('../controllers/deviceController');
 
 // Debug/Admin Routes
 router.post('/debug/seed', debugController.runSeed);
@@ -56,5 +57,11 @@ router.post('/sessions/:id/checkout', orderingController.checkout);
 router.post('/sessions/:id/service-requests', orderingController.requestService);
 router.get('/service-requests', orderingController.listServiceRequests);
 router.patch('/service-requests/:id/resolve', orderingController.resolveServiceRequest);
+
+// Phones joining a table: late joiners wait for the cashier
+router.post('/sessions/:id/join', deviceController.join);
+router.get('/device-requests', deviceController.listRequests);
+router.patch('/device-requests/:id/approve', deviceController.approve);
+router.patch('/device-requests/:id/reject', deviceController.reject);
 
 module.exports = router;

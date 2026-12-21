@@ -53,6 +53,20 @@ Errors: `{ error, code, details? }`, e.g. `SESSION_CLOSED`, `SESSION_EXPIRED`, `
 `MENU_NOT_ORDERABLE`, `INVALID_QUANTITY`, `INVALID_TRANSITION`, `REASON_REQUIRED`, `PENDING_ITEMS`,
 `INSUFFICIENT_CASH`, `TABLE_OCCUPIED`.
 
+## Phones joining a table
+
+A fixed table QR always leads to the group seated now, so a phone that kept the link from an
+earlier visit could order onto the next group's bill. Every customer request carries a device id
+(header `x-device-id`, a random id the table page keeps in localStorage):
+
+- `POST /sessions/:id/join` → `{ sessionId, deviceId, status }` with `status` `APPROVED`, `PENDING` or `REJECTED`.
+- Phones joining within `JOIN_GRACE_MINUTES` (default 15) after the table is opened are `APPROVED`;
+  later ones are `PENDING` until the cashier decides. The `demo` table lets everyone in.
+- Customer `POST /orders` and `POST /sessions/:id/service-requests` need an `APPROVED` device:
+  `400 DEVICE_REQUIRED`, `403 DEVICE_NOT_APPROVED`, `403 DEVICE_REJECTED`. Cashier orders need none.
+- Counter: `GET /device-requests` (pending, with `session.table`), `PATCH /device-requests/:id/approve`,
+  `PATCH /device-requests/:id/reject`.
+
 ## Socket events
 
 | Event | Payload | Listeners |
@@ -62,8 +76,10 @@ Errors: `{ error, code, details? }`, e.g. `SESSION_CLOSED`, `SESSION_EXPIRED`, `
 | `session-updated` (room `session-<id>`) | session payload (with `mode`, `remainingMs`) | table |
 | `service-request:created` / `service-request:resolved` | request (+ `table` on create) | counter |
 | `bill:paid` | `{ sessionId, tableId, billId }` | POS, table |
+| `device-request:created` / `device-request:resolved` | device request (+ `session.table` on create) | counter |
+| `device:decided` (room `session-<id>`) | `{ deviceId, status }` | table |
 
-The legacy socket event `call-staff` from the table now creates a `CALL_STAFF` request.
+The legacy socket event `call-staff` is no longer handled; use the REST endpoint with a device id.
 
 ## Still compatible
 

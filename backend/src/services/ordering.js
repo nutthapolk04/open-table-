@@ -200,7 +200,36 @@ function makeBillNo(now = new Date(), seq) {
     return `BILL${ymd}${String(seq).padStart(4, '0')}`;
 }
 
+// ---- Who may order at a table --------------------------------------------------------
+// A fixed table QR always leads to whoever sits there now, so a phone that kept the link from
+// an earlier visit could order onto the next group's bill. Phones that join soon after the table
+// is opened are trusted; later ones wait for the cashier to approve them.
+const DEVICE_STATUS = Object.freeze({ PENDING: 'PENDING', APPROVED: 'APPROVED', REJECTED: 'REJECTED' });
+const DEFAULT_JOIN_GRACE_MINUTES = 15;
+const DEVICE_ID_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
+
+function isValidDeviceId(id) {
+    return typeof id === 'string' && DEVICE_ID_PATTERN.test(id);
+}
+
+function joinGraceMinutes(value) {
+    const n = Number(value);
+    return Number.isFinite(n) && n >= 0 ? n : DEFAULT_JOIN_GRACE_MINUTES;
+}
+
+// Status a phone gets the first time it joins a session.
+function initialDeviceStatus(session, now = new Date(), graceMinutes = DEFAULT_JOIN_GRACE_MINUTES) {
+    if (session.id === 'demo') return DEVICE_STATUS.APPROVED; // public demo link
+    const openedAt = new Date(session.startTime).getTime();
+    return now.getTime() - openedAt <= graceMinutes * 60000 ? DEVICE_STATUS.APPROVED : DEVICE_STATUS.PENDING;
+}
+
 module.exports = {
+    DEVICE_STATUS,
+    DEFAULT_JOIN_GRACE_MINUTES,
+    isValidDeviceId,
+    joinGraceMinutes,
+    initialDeviceStatus,
     ITEM_STATUS,
     ORDERED_BY,
     SESSION_MODE,

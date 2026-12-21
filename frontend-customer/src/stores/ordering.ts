@@ -1,7 +1,7 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { io, type Socket } from 'socket.io-client'
-import api from '../api'
+import api, { getDeviceId } from '../api'
 import { i18n } from '../locales'
 import { parseApiError } from '../utils/apiError'
 import type {
@@ -9,6 +9,7 @@ import type {
 } from '../types'
 
 export type LoadState = 'idle' | 'loading' | 'ready' | 'notfound' | 'error'
+export type DeviceStatus = 'APPROVED' | 'PENDING' | 'REJECTED'
 export interface Toast { id: number; kind: 'success' | 'error'; message: string }
 
 export const useOrderingStore = defineStore('ordering', () => {
@@ -24,6 +25,10 @@ export const useOrderingStore = defineStore('ordering', () => {
   const submitting = ref(false)
   const submittedOpen = ref(false)
   const toast = ref<Toast | null>(null)
+  /** null until the join call answers. Only APPROVED phones may see menu/orders/bill. */
+  const deviceStatus = ref<DeviceStatus | null>(null)
+  const joining = ref(false)
+  const approved = computed(() => deviceStatus.value === 'APPROVED')
 
   // Countdown: deadline is anchored to the client clock using remainingMs (avoids server/client clock skew).
   const deadlineMs = ref<number | null>(null)
@@ -32,6 +37,7 @@ export const useOrderingStore = defineStore('ordering', () => {
   let toastTimer: ReturnType<typeof setTimeout> | null = null
   let socket: Socket | null = null
   let refreshTimer: ReturnType<typeof setTimeout> | null = null
+  let joinPoll: ReturnType<typeof setInterval> | null = null
 
   const t = (key: string, named?: Record<string, unknown>) => i18n.global.t(key, named ?? {}) as string
 
@@ -40,7 +46,7 @@ export const useOrderingStore = defineStore('ordering', () => {
     isBuffet.value && deadlineMs.value !== null ? Math.max(0, deadlineMs.value - now.value) : null)
   const timeUp = computed(() => isBuffet.value && (expiredByApi.value || (remainingMs.value !== null && remainingMs.value <= 0)))
   const closed = computed(() => paid.value || session.value?.status === 'CLOSED')
-  const canOrder = computed(() => !closed.value && !timeUp.value)
+  const canOrder = computed(() => approved.value && !closed.value && !timeUp.value)
 
   const cartCount = computed(() => cart.value.reduce((s, l) => s + l.quantity, 0))
   /** Paid items only; buffet items are free. */
@@ -89,7 +95,9 @@ export const useOrderingStore = defineStore('ordering', () => {
     refreshTimer = setTimeout(async () => {
       refreshTimer = null
       try {
-        await Promise.all([fetchSession(), fetchBill(), closed.value ? Promise.resolve() : fetchMenu()])
+        await fetchSession()
+        if (!approved.value) return
+        await Promise.all([fetchBill(), closed.value ? Promise.resolve() : fetchMenu()])
         pruneCart()
       } catch { /* keep stale data */ }
     }, 150)
@@ -112,6 +120,7 @@ export const useOrderingStore = defineStore('ordering', () => {
     socket.on('session-updated', (data: Session) => {
       if (data?.id !== sessionId.value) return
       applySession(data)
+      if (!approved.value) return
       void fetchBill()
       void fetchMenu().then(pruneCart).catch(() => {})
     })
@@ -119,6 +128,14 @@ export const useOrderingStore = defineStore('ordering', () => {
       if (data?.sessionId !== sessionId.value || typeof data.remainingMs !== 'number') return
       deadlineMs.value = Date.now() + data.remainingMs
     })
+    socket.on('device:decided', (data: { deviceId?: string; status?: DeviceStatus }) => {
+      if (!data || data.deviceId !== getDeviceId()) return
+      if (data.status === 'APPROVED' || data.status === 'REJECTED' || data.status === 'PENDING') {
+        void setDeviceStatus(data.status, true)
+      }
+    })
+    // Missed event while offline/reconnecting: re-check on every (re)connect while not approved.
+    socket.on('connect', () => { if (deviceStatus.value === 'PENDING') void joinTable({ quiet: true }) })
     socket.on('bill:paid', (data: { sessionId: string }) => {
       if (data?.sessionId === sessionId.value) { paid.value = true; cart.value = [] }
     })
@@ -126,6 +143,46 @@ export const useOrderingStore = defineStore('ordering', () => {
   function disconnectSocket() {
     socket?.disconnect()
     socket = null
+  }
+
+  function stopJoinPoll() {
+    if (joinPoll) clearInterval(joinPoll)
+    joinPoll = null
+  }
+  function syncJoinPoll() {
+    if (deviceStatus.value === 'PENDING') {
+      if (!joinPoll) joinPoll = setInterval(() => { void joinTable({ quiet: true }) }, 10_000)
+    } else stopJoinPoll()
+  }
+
+  /** Apply a decision from join / socket / API error. Loads the menu once the phone is let in. */
+  async function setDeviceStatus(next: DeviceStatus, announce = false) {
+    const prev = deviceStatus.value
+    deviceStatus.value = next
+    syncJoinPoll()
+    if (next === 'APPROVED' && prev !== 'APPROVED') {
+      if (!closed.value) { try { await fetchMenu() } catch { /* retried by refresh */ } }
+      void fetchBill()
+      void fetchSession().catch(() => {})
+      if (announce && prev !== null) showToast('success', t('states.deviceJoined'))
+    }
+    if (next !== 'APPROVED') { cart.value = []; submittedOpen.value = false }
+  }
+
+  /** POST /sessions/:id/join. Returns the status, or null if the call failed (network etc.). */
+  async function joinTable(opts: { quiet?: boolean } = {}): Promise<DeviceStatus | null> {
+    if (joining.value) return deviceStatus.value
+    joining.value = true
+    try {
+      const res = await api.post<{ status: DeviceStatus }>(`/sessions/${sessionId.value}/join`)
+      await setDeviceStatus(res.data.status, true)
+      return res.data.status
+    } catch (e) {
+      if (!opts.quiet) showToast('error', errorText(parseApiError(e).code))
+      return null
+    } finally {
+      joining.value = false
+    }
   }
 
   async function init(id: string) {
@@ -139,14 +196,22 @@ export const useOrderingStore = defineStore('ordering', () => {
     paid.value = false
     expiredByApi.value = false
     submittedOpen.value = false
+    deviceStatus.value = null
     loadState.value = 'loading'
     now.value = Date.now()
     ticker = setInterval(() => { now.value = Date.now() }, 1000)
     try {
       await fetchSession()
-      if (!closed.value) await fetchMenu()
+      if (!closed.value) {
+        const res = await api.post<{ status: DeviceStatus }>(`/sessions/${id}/join`)
+        deviceStatus.value = res.data.status
+        syncJoinPoll()
+        if (res.data.status === 'APPROVED') await fetchMenu()
+      } else {
+        deviceStatus.value = 'APPROVED'
+      }
       loadState.value = 'ready'
-      void fetchBill()
+      if (approved.value) void fetchBill()
       connectSocket()
     } catch (e) {
       const err = parseApiError(e)
@@ -156,6 +221,7 @@ export const useOrderingStore = defineStore('ordering', () => {
 
   function dispose() {
     disconnectSocket()
+    stopJoinPoll()
     if (ticker) clearInterval(ticker)
     ticker = null
   }
@@ -186,6 +252,13 @@ export const useOrderingStore = defineStore('ordering', () => {
     return i18n.global.te(key) ? t(key) : t('errors.UNKNOWN')
   }
 
+  /** Returns true if the error was a device-gate error (screen already switched). */
+  function handleDeviceError(code: string): boolean {
+    if (code === 'DEVICE_NOT_APPROVED') { void setDeviceStatus('PENDING'); return true }
+    if (code === 'DEVICE_REJECTED') { void setDeviceStatus('REJECTED'); return true }
+    return false
+  }
+
   async function placeOrder(): Promise<boolean> {
     if (!canOrder.value || submitting.value || cart.value.length === 0) return false
     submitting.value = true
@@ -201,6 +274,7 @@ export const useOrderingStore = defineStore('ordering', () => {
     } catch (e) {
       const { code } = parseApiError(e)
       showToast('error', errorText(code))
+      handleDeviceError(code)
       if (code === 'SESSION_EXPIRED') expiredByApi.value = true
       if (code === 'SESSION_CLOSED') paid.value = true
       if (code === 'MENU_SOLD_OUT' || code === 'MENU_NOT_ORDERABLE') {
@@ -221,13 +295,14 @@ export const useOrderingStore = defineStore('ordering', () => {
       const { code } = parseApiError(e)
       if (code === 'SESSION_CLOSED') paid.value = true
       showToast('error', errorText(code))
+      handleDeviceError(code)
       return false
     }
   }
 
   return {
-    sessionId, session, items, categories, bill, cart, loadState, paid, submitting, submittedOpen, toast,
+    sessionId, session, items, categories, bill, cart, loadState, paid, submitting, submittedOpen, toast, deviceStatus, joining, approved,
     isBuffet, remainingMs, timeUp, closed, canOrder, cartCount, cartTotal, orders, pendingCount,
-    qtyInCart, init, dispose, refresh, addToCart, setLineQty, placeOrder, sendServiceRequest, showToast,
+    qtyInCart, init, dispose, joinTable, refresh, addToCart, setLineQty, placeOrder, sendServiceRequest, showToast,
   }
 })
