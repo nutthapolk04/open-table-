@@ -15,7 +15,9 @@ const SESSION_MODE = Object.freeze({ BUFFET: 'BUFFET', A_LA_CARTE: 'A_LA_CARTE' 
 
 const SERVICE_REQUEST_TYPES = Object.freeze(['CALL_STAFF', 'REQUEST_BILL']);
 
-const PAYMENT_KINDS = Object.freeze(['cash', 'qr', 'card', 'transfer']);
+// UPOS V3 payment kinds. QR waits for the customer to scan (bill PENDING_PAYMENT) until the cashier confirms.
+const PAYMENT_KINDS = Object.freeze(['qr', 'cash', 'wallet', 'edc']);
+const BILL_STATUS = Object.freeze({ PENDING_PAYMENT: 'PENDING_PAYMENT', PAID: 'PAID', CANCELLED: 'CANCELLED', VOIDED: 'VOIDED' });
 
 const TRANSITIONS = Object.freeze({
     PENDING: ['COOKING', 'SERVED', 'CANCELLED'],
@@ -24,8 +26,6 @@ const TRANSITIONS = Object.freeze({
     SERVED: ['CANCELLED'], // void before checkout (wrong item, complaint)
     CANCELLED: [],
 });
-
-const DEFAULT_RATES = Object.freeze({ serviceChargeRate: 0.1, vatRate: 0.07 });
 
 const MAX_QUANTITY_PER_LINE = 50;
 
@@ -130,13 +130,16 @@ function deriveOrderStatus(items) {
     return ITEM_STATUS.COOKING;
 }
 
-// Bill for a session. Pending items are not billed yet; the cashier must send or cancel them first.
-function computeBill({ session, orders, options = {} }) {
-    const includeServiceCharge = options.includeServiceCharge !== false;
-    const includeVat = options.includeVat !== false;
-    const serviceChargeRate = options.serviceChargeRate ?? DEFAULT_RATES.serviceChargeRate;
-    const vatRate = options.vatRate ?? DEFAULT_RATES.vatRate;
+// Bill settings live on the branch (UPOS settings_viewmodel): rates are percent.
+const DEFAULT_BILL_SETTINGS = Object.freeze({
+    serviceChargeEnabled: true,
+    serviceChargeRate: 10,
+    vatEnabled: true,
+    vatRate: 7,
+});
 
+// Billed lines of one table. Pending items are not billed yet; the cashier must send or cancel them first.
+function sessionLines(session, orders) {
     const mode = sessionMode(session);
     const tierPrice = mode === SESSION_MODE.BUFFET && session.tier ? Number(session.tier.price) || 0 : 0;
     const guests = mode === SESSION_MODE.BUFFET ? Math.max(0, Number(session.customerCount) || 0) : 0;
@@ -144,7 +147,7 @@ function computeBill({ session, orders, options = {} }) {
 
     const lines = new Map();
     let pendingCount = 0;
-    for (const order of orders) {
+    for (const order of orders || []) {
         for (const item of order.items) {
             if (item.status === ITEM_STATUS.CANCELLED) continue;
             if (item.status === ITEM_STATUS.PENDING) {
@@ -166,32 +169,77 @@ function computeBill({ session, orders, options = {} }) {
             lines.set(key, line);
         }
     }
+    return { mode, tierPrice, buffetCharge, items: [...lines.values()], pendingCount };
+}
 
-    const items = [...lines.values()];
+// UPOS order: discount first, service charge on the discounted amount, VAT on (discounted + service charge).
+function applyCharges(subtotal, options = {}) {
+    const settings = { ...DEFAULT_BILL_SETTINGS, ...(options.settings || {}) };
+    const scRate = settings.serviceChargeEnabled ? Math.max(0, Number(settings.serviceChargeRate) || 0) : 0;
+    const vatRate = settings.vatEnabled ? Math.max(0, Number(settings.vatRate) || 0) : 0;
+    const rate = Number(options.discountRate);
+    const hasRate = Number.isFinite(rate) && rate > 0;
+    const asked = hasRate ? subtotal * Math.min(rate, 100) / 100 : Math.max(0, Number(options.discount) || 0);
+    const discount = Math.min(round2(asked), round2(subtotal));
+    const discounted = round2(subtotal - discount);
+    const serviceCharge = round2(discounted * scRate / 100);
+    const vat = round2((discounted + serviceCharge) * vatRate / 100);
+    return {
+        discount,
+        discountRate: hasRate ? Math.min(rate, 100) : null,
+        serviceChargeRate: scRate,
+        vatRate,
+        serviceCharge,
+        vat,
+        total: round2(discounted + serviceCharge + vat),
+    };
+}
+
+// Bill for one or more tables. `sessions` is a list of { session, orders }; the first one is the
+// table the cashier is paying at. More than one = combined bill (UPOS "รวมบิล").
+function computeGroupBill(sessions, options = {}) {
+    const parts = sessions.map(({ session, orders }) => ({ session, ...sessionLines(session, orders) }));
+    const main = parts[0];
+    const merged = new Map();
+    for (const part of parts) {
+        for (const line of part.items) {
+            const key = `${line.menuId}|${line.unitPrice}|${line.isBuffetItem}`;
+            const into = merged.get(key);
+            if (into) {
+                into.quantity += line.quantity;
+                into.total = round2(into.total + line.total);
+            } else merged.set(key, { ...line });
+        }
+    }
+    const items = [...merged.values()];
+    const buffetCharge = round2(parts.reduce((s, p) => s + p.buffetCharge, 0));
     const itemsSubtotal = round2(items.reduce((s, l) => s + l.total, 0));
     const subtotal = round2(buffetCharge + itemsSubtotal);
-    const serviceCharge = includeServiceCharge ? round2(subtotal * serviceChargeRate) : 0;
-    const discount = Math.min(round2(Math.max(0, Number(options.discount) || 0)), round2(subtotal + serviceCharge));
-    const taxable = round2(subtotal + serviceCharge - discount);
-    const vat = includeVat ? round2(taxable * vatRate) : 0;
-    const total = round2(taxable + vat);
-
     return {
-        mode,
-        tier: mode === SESSION_MODE.BUFFET && session.tier
-            ? { id: session.tier.id, name: session.tier.name, price: tierPrice }
+        mode: main.mode,
+        tier: main.mode === SESSION_MODE.BUFFET && main.session.tier
+            ? { id: main.session.tier.id, name: main.session.tier.name, price: main.tierPrice }
             : null,
-        customerCount: session.customerCount,
+        customerCount: parts.reduce((s, p) => s + (Number(p.session.customerCount) || 0), 0),
+        tables: parts.map((p) => ({
+            sessionId: p.session.id,
+            number: p.session.table ? p.session.table.number : null,
+            mode: p.mode,
+            customerCount: p.session.customerCount,
+            buffetCharge: p.buffetCharge,
+            tier: p.mode === SESSION_MODE.BUFFET && p.session.tier ? { name: p.session.tier.name, price: p.tierPrice } : null,
+        })),
         buffetCharge,
         items,
         itemsSubtotal,
         subtotal,
-        serviceCharge,
-        discount,
-        vat,
-        total,
-        pendingCount,
+        ...applyCharges(subtotal, options),
+        pendingCount: parts.reduce((s, p) => s + p.pendingCount, 0),
     };
+}
+
+function computeBill({ session, orders, options = {} }) {
+    return computeGroupBill([{ session, orders }], options);
 }
 
 function makeBillNo(now = new Date(), seq) {
@@ -224,6 +272,36 @@ function initialDeviceStatus(session, now = new Date(), graceMinutes = DEFAULT_J
     return now.getTime() - openedAt <= graceMinutes * 60000 ? DEVICE_STATUS.APPROVED : DEVICE_STATUS.PENDING;
 }
 
+// ---- Kitchen ------------------------------------------------------------------------
+// Where an item goes when the cashier sends it: items with no kitchen have nothing to cook (UPOS: SERVED at once).
+function itemsStatusAfterSend(kitchenId) {
+    return kitchenId ? ITEM_STATUS.COOKING : ITEM_STATUS.SERVED;
+}
+
+// Kitchen finished cooking: waiter kitchens hand over to a server (SENDING), direct ones are collected (SERVED).
+function kitchenDoneStatus(kitchen) {
+    return kitchen && kitchen.serviceMode === 'direct' ? ITEM_STATUS.SERVED : ITEM_STATUS.SENDING;
+}
+
+function nextKitchenCode(existingCodes) {
+    const max = existingCodes.reduce((m, c) => {
+        const n = Number(String(c).replace(/^KIT-/, ''));
+        return Number.isFinite(n) && n > m ? n : m;
+    }, 0);
+    return `KIT-${String(max + 1).padStart(4, '0')}`;
+}
+
+// ---- Staff codes ----------------------------------------------------------------------
+const STAFF_CODE_PATTERN = /^[0-9A-Za-z]{4,12}$/;
+
+function isValidStaffCode(code) {
+    return typeof code === 'string' && STAFF_CODE_PATTERN.test(code);
+}
+
+function hashStaffCode(code) {
+    return require('crypto').createHash('sha256').update(`open-table-staff:${code}`).digest('hex');
+}
+
 module.exports = {
     DEVICE_STATUS,
     DEFAULT_JOIN_GRACE_MINUTES,
@@ -236,7 +314,16 @@ module.exports = {
     SERVICE_REQUEST_TYPES,
     PAYMENT_KINDS,
     TRANSITIONS,
-    DEFAULT_RATES,
+    DEFAULT_BILL_SETTINGS,
+    BILL_STATUS,
+    applyCharges,
+    computeGroupBill,
+    sessionLines,
+    kitchenDoneStatus,
+    itemsStatusAfterSend,
+    hashStaffCode,
+    isValidStaffCode,
+    nextKitchenCode,
     MAX_QUANTITY_PER_LINE,
     OrderingError,
     canTransition,

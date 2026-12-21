@@ -64,6 +64,8 @@ model Menu {
   buffetTiers  BuffetTier[]
   orderItems   OrderItem[]
   status       String      @default("AVAILABLE") // AVAILABLE, SOLD_OUT
+  kitchenId    String?     // UPOS Product.kitchenId: which kitchen station cooks it; none = served straight away
+  kitchen      Kitchen?    @relation(fields: [kitchenId], references: [id])
   createdAt    DateTime    @default(now())
   updatedAt    DateTime    @updatedAt
 }
@@ -83,6 +85,7 @@ model Session {
   bills           Bill[]
   serviceRequests ServiceRequest[]
   devices         SessionDevice[]
+  groupId      String?     // combined tables share a group id; orders stay per table
   createdAt    DateTime    @default(now())
   updatedAt    DateTime    @updatedAt
 }
@@ -91,6 +94,7 @@ model Session {
 // order status is derived from them (see src/services/ordering.js).
 model Order {
   id        String      @id @default(uuid())
+  orderNo   Int         @default(autoincrement()) // shown on kitchen cards and KOT
   sessionId String
   session   Session     @relation(fields: [sessionId], references: [id], onDelete: Cascade)
   status    String      @default("PENDING") // derived: PENDING, COOKING, SERVED, CANCELLED
@@ -118,6 +122,10 @@ model OrderItem {
   servedAt     DateTime?
   cancelledAt  DateTime?
   cancelReason String?
+  cancelledBy  String?   // supervisor who authorized voiding an item already sent to the kitchen
+  kitchenId    String?   // snapshot of the menu's kitchen when sent (UPOS denormalizes it onto the item)
+  kitchen      Kitchen?  @relation(fields: [kitchenId], references: [id])
+  isKitchenPrinted Boolean @default(false)
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 }
@@ -127,8 +135,9 @@ model Bill {
   billNo        String   @unique
   sessionId     String
   session       Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
-  status        String   @default("PAID") // PAID, CANCELLED
-  kind          String   // cash, qr, card, transfer
+  status        String   @default("PAID") // PENDING_PAYMENT (QR waiting for scan), PAID, CANCELLED (abandoned before payment), VOIDED
+  kind          String   // qr, cash, wallet, edc (UPOS payment kinds)
+  sessionIds    String[] // every table paid by this bill (more than one when bills are combined)
   buffetCharge  Float    @default(0) // tier price x customerCount
   itemsSubtotal Float    @default(0) // paid extras / a la carte items
   serviceCharge Float    @default(0)
@@ -137,6 +146,15 @@ model Bill {
   total         Float
   received      Float?
   change        Float?
+  discountRate      Float?  // percent, when the discount was given as a rate
+  serviceChargeRate Float   @default(0) // percent applied
+  vatRate           Float   @default(0) // percent applied
+  lines         Json?    // billed lines and table numbers, for reprints
+  paidAt        DateTime?
+  voidReason    String?
+  voidedAt      DateTime?
+  voidedBy      String?  // supervisor name
+  refundMethod  String?  // manual (cash / qr / edc: staff returns the money) | wallet
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 }
@@ -165,4 +183,42 @@ model SessionDevice {
   updatedAt DateTime  @updatedAt
 
   @@unique([sessionId, deviceId])
+}
+
+// Branch-level bill settings (UPOS keeps VAT / service charge on the branch, not per bill). One row: id "default".
+model Setting {
+  id                   String   @id @default("default")
+  serviceChargeEnabled Boolean  @default(true)
+  serviceChargeRate    Float    @default(10) // percent
+  vatEnabled           Boolean  @default(true)
+  vatRate              Float    @default(7)  // percent
+  edcEnabled           Boolean  @default(true)
+  walletEnabled        Boolean  @default(false)
+  updatedAt            DateTime @updatedAt
+}
+
+// Staff who can authorize voids (UPOS roles: SPV supervisor, ADM admin). Codes are stored hashed.
+model Staff {
+  id        String   @id @default(uuid())
+  name      String
+  role      String   // SPV, ADM, CSH
+  codeHash  String   @unique
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// A kitchen station (UPOS Kitchen). serviceMode waiter: cooked -> SENDING; direct: cooked -> SERVED.
+model Kitchen {
+  id          String      @id @default(uuid())
+  code        String      @unique // KIT-0001
+  name        String
+  nameEn      String?
+  serviceMode String      @default("waiter") // waiter | direct
+  colorHex    String?
+  status      String      @default("active") // active | inactive
+  menus       Menu[]
+  items       OrderItem[]
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
 }

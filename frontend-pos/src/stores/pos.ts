@@ -8,7 +8,7 @@ import { playBeep } from "../utils/beep";
 
 export type ItemStatus = "PENDING" | "COOKING" | "SENDING" | "SERVED" | "CANCELLED";
 export type SessionMode = "BUFFET" | "A_LA_CARTE";
-export type PaymentKind = "cash" | "qr" | "card" | "transfer";
+export type PaymentKind = "qr" | "cash" | "wallet" | "edc";
 export type ServiceRequestType = "CALL_STAFF" | "REQUEST_BILL";
 
 export interface MenuRef {
@@ -78,6 +78,8 @@ export interface Table {
   timeSeated?: string;
   startTimeIso?: string;
   sessionId?: string;
+  /** tables combined with "รวมโต๊ะ" share a groupId */
+  groupId?: string | null;
   tierId?: string | null;
   mode: SessionMode | null;
   tierName?: string;
@@ -177,25 +179,59 @@ export interface BillLine {
   total: number;
 }
 
+export interface BillTableLine {
+  sessionId: string;
+  number: string | null;
+  mode: SessionMode;
+  customerCount: number;
+  buffetCharge: number;
+  tier: { name: string; price: number } | null;
+}
+
+/** A saved bill row (PENDING_PAYMENT while a QR waits for the customer). */
+export interface BillRecord {
+  id: string;
+  billNo: string;
+  status: "PENDING_PAYMENT" | "PAID" | "CANCELLED" | "VOIDED";
+  kind: PaymentKind;
+  total: number;
+  received: number | null;
+  change: number | null;
+  sessionIds: string[];
+  discount?: number;
+  discountRate?: number | null;
+  createdAt: string;
+}
+
+/** Bill preview as returned by GET /sessions/:id/bill (rates come from branch settings). */
 export interface Bill {
   mode: SessionMode;
   tier: { id: string; name: string; price: number } | null;
   customerCount: number;
+  tables: BillTableLine[];
   buffetCharge: number;
   items: BillLine[];
   itemsSubtotal: number;
   subtotal: number;
-  serviceCharge: number;
   discount: number;
+  discountRate: number | null;
+  serviceCharge: number;
+  serviceChargeRate: number;
   vat: number;
+  vatRate: number;
   total: number;
   pendingCount: number;
+  paymentKinds: PaymentKind[];
+  pendingPayment: BillRecord | null;
 }
 
 export interface BillOptions {
-  includeServiceCharge: boolean;
-  includeVat: boolean;
+  /** fixed amount off (ignored when discountRate is set) */
   discount: number;
+  /** percent off, 0-100 */
+  discountRate?: number;
+  /** other tables paid on the same bill (รวมบิล) */
+  withSessionIds?: string[];
 }
 
 export interface CheckoutBody extends BillOptions {
@@ -205,15 +241,7 @@ export interface CheckoutBody extends BillOptions {
 }
 
 export interface CheckoutResult {
-  bill: {
-    id: string;
-    billNo: string;
-    kind: PaymentKind;
-    total: number;
-    received: number | null;
-    change: number | null;
-    createdAt: string;
-  };
+  bill: BillRecord;
   breakdown: Bill;
 }
 
@@ -270,6 +298,8 @@ export const usePosStore = defineStore("pos", {
     pendingOrders: [] as PendingOrder[],
     serviceRequests: [] as ServiceRequest[],
     deviceRequests: [] as DeviceRequest[],
+    /** sessions that have a QR bill waiting for the customer to scan */
+    qrPendingSessionIds: [] as string[],
     kitchenItems: [] as KitchenItem[],
     /** bumps on every new customer order -> views flash / animate */
     newOrderSignal: 0,
@@ -328,6 +358,7 @@ export const usePosStore = defineStore("pos", {
             seats: t.seats || 4,
             pax: activeSession?.customerCount,
             sessionId: activeSession?.id,
+            groupId: activeSession?.groupId ?? null,
             tierId: activeSession?.tierId ?? null,
             mode: activeSession ? (activeSession.tierId ? "BUFFET" : "A_LA_CARTE") : null,
             tierName: tier?.name,
@@ -390,6 +421,7 @@ export const usePosStore = defineStore("pos", {
         this.fetchServiceRequests(),
         this.fetchDeviceRequests(),
         this.fetchKitchenItems(),
+        this.fetchQrPending(),
       ]);
     },
 
@@ -427,6 +459,14 @@ export const usePosStore = defineStore("pos", {
         console.warn("Failed to fetch device requests", e);
       }
     },
+    async fetchQrPending() {
+      try {
+        const res = await api.get<BillRecord[]>("/bills", { params: { status: "PENDING_PAYMENT" } });
+        this.qrPendingSessionIds = res.data.flatMap((b) => b.sessionIds ?? []);
+      } catch (e) {
+        console.warn("Failed to fetch pending QR bills", e);
+      }
+    },
     async fetchKitchenItems() {
       try {
         const res = await api.get<KitchenItem[]>("/kitchen/items");
@@ -460,6 +500,10 @@ export const usePosStore = defineStore("pos", {
       socket.on("session-closed", refresh);
       socket.on("table-status-updated", refresh);
       socket.on("bill:paid", refresh);
+      socket.on("bill:pending", refresh);
+      socket.on("bill:cancelled", refresh);
+      socket.on("bill:voided", refresh);
+      socket.on("table:updated", refresh);
       socket.on("order:items-updated", refresh);
 
       // `order:created` and the legacy `new-order` carry the same payload: handle once per order.
@@ -535,8 +579,13 @@ export const usePosStore = defineStore("pos", {
     async sendToKitchen(orderItemIds: string[]) {
       await this.itemAction("put", "/orders/items/send-kitchen", { orderItemIds });
     },
-    async cancelItems(orderItemIds: string[], reason: string) {
-      await this.itemAction("post", "/orders/items/cancel", { orderItemIds, reason });
+    /** Items already sent to the kitchen need a supervisor code (API: SUPERVISOR_CODE_REQUIRED). */
+    async cancelItems(orderItemIds: string[], reason: string, supervisorCode?: string) {
+      await this.itemAction("post", "/orders/items/cancel", {
+        orderItemIds,
+        reason,
+        ...(supervisorCode ? { supervisorCode } : {}),
+      });
     },
     async markSending(orderItemIds: string[]) {
       await this.itemAction("put", "/orders/items/sending", { orderItemIds });
@@ -594,9 +643,9 @@ export const usePosStore = defineStore("pos", {
       try {
         const res = await api.get<Bill>(`/sessions/${sessionId}/bill`, {
           params: {
-            includeServiceCharge: opts.includeServiceCharge,
-            includeVat: opts.includeVat,
             discount: opts.discount,
+            ...(opts.discountRate !== undefined ? { discountRate: opts.discountRate } : {}),
+            ...(opts.withSessionIds?.length ? { withSessionIds: opts.withSessionIds.join(",") } : {}),
           },
         });
         return res.data;
@@ -606,10 +655,36 @@ export const usePosStore = defineStore("pos", {
     },
     async checkout(sessionId: string, body: CheckoutBody): Promise<CheckoutResult> {
       try {
-        const res = await api.post<CheckoutResult>(`/sessions/${sessionId}/checkout`, body);
+        const { withSessionIds, discountRate, ...rest } = body;
+        const res = await api.post<CheckoutResult>(`/sessions/${sessionId}/checkout`, {
+          ...rest,
+          ...(discountRate !== undefined ? { discountRate } : {}),
+          ...(withSessionIds?.length ? { withSessionIds } : {}),
+        });
         await this.refreshAll();
         return res.data;
       } catch (err) {
+        throw new PosApiError(parseApiError(err));
+      }
+    },
+    /** QR: the customer paid ("รับเงินสำเร็จ"). Throws BILL_CHANGED if items changed meanwhile. */
+    async confirmBill(billId: string): Promise<CheckoutResult> {
+      try {
+        const res = await api.post<CheckoutResult>(`/bills/${billId}/confirm`);
+        await this.refreshAll();
+        return res.data;
+      } catch (err) {
+        void this.refreshAll();
+        throw new PosApiError(parseApiError(err));
+      }
+    },
+    /** QR: the customer did not scan; the table stays open. */
+    async cancelBillPayment(billId: string) {
+      try {
+        await api.post(`/bills/${billId}/cancel-payment`);
+        await this.refreshAll();
+      } catch (err) {
+        void this.refreshAll();
         throw new PosApiError(parseApiError(err));
       }
     },
@@ -624,22 +699,52 @@ export const usePosStore = defineStore("pos", {
         this.error = parseApiError(err).message;
       }
     },
+    /** target must be free (FREE, or CLEANING with no session) */
     async moveTable(sessionId: string, newTableId: string) {
       try {
         await api.post("/sessions/move", { sessionId, newTableId });
         await this.fetchInitialData();
       } catch (err) {
-        this.error = parseApiError(err).message;
-        throw err;
+        void this.fetchInitialData();
+        throw new PosApiError(parseApiError(err));
       }
     },
-    async mergeTables(sourceSessionId: string, targetSessionId: string) {
+    /** UPOS "รวมโต๊ะ": group tables (orders and bills stay per table). */
+    async combineTables(sessionId: string, withSessionIds: string[]) {
       try {
-        await api.post("/sessions/merge", { sourceSessionId, targetSessionId });
+        await api.post("/sessions/combine-tables", { sessionId, withSessionIds });
         await this.fetchInitialData();
       } catch (err) {
-        this.error = parseApiError(err).message;
-        throw err;
+        void this.fetchInitialData();
+        throw new PosApiError(parseApiError(err));
+      }
+    },
+    async ungroupTable(sessionId: string) {
+      try {
+        await api.post(`/sessions/${sessionId}/ungroup`);
+        await this.fetchInitialData();
+      } catch (err) {
+        void this.fetchInitialData();
+        throw new PosApiError(parseApiError(err));
+      }
+    },
+    /** guests on an open table, 1..seats (TOO_MANY_GUESTS) */
+    async updateGuests(sessionId: string, customerCount: number) {
+      try {
+        await api.patch(`/sessions/${sessionId}`, { customerCount });
+        await this.fetchInitialData();
+      } catch (err) {
+        throw new PosApiError(parseApiError(err));
+      }
+    },
+    /** UPOS "ปิดโต๊ะ": only a table with nothing ordered (HAS_ITEMS otherwise) -> table FREE. */
+    async closeEmptyTable(sessionId: string) {
+      try {
+        await api.post("/sessions/close", { sessionId });
+        await this.refreshAll();
+      } catch (err) {
+        void this.refreshAll();
+        throw new PosApiError(parseApiError(err));
       }
     },
     async markTableCleaned(tableId: string) {

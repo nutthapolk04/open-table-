@@ -4,10 +4,12 @@
 import { ref, computed, watch, onMounted, onUnmounted } from "vue";
 import { useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
-import { Monitor, UserPlus, Receipt, Share2, Printer, QrCode, ArrowRightLeft, GitMerge, X, Users, Sparkles, Minus, Plus, Bell, Info, Check, Library, ClipboardList, Utensils, Timer } from "lucide-vue-next";
+import { Monitor, UserPlus, Receipt, Printer, ArrowRightLeft, GitMerge, Users, Sparkles, Minus, Plus, Bell, Info, Check, Library, ClipboardList, Utensils, Timer, Link2, Unlink, DoorClosed, Pencil, QrCode } from "lucide-vue-next";
 import QrcodeVue from "qrcode.vue";
 import { usePosStore } from "../stores/pos";
 import CheckoutModal from "../components/CheckoutModal.vue";
+import TableDialog from "../components/TableDialog.vue";
+import type { Table } from "../stores/pos";
 import { remainingMsFor, formatDuration } from "../utils/session";
 import { useErrorText } from "../composables/useErrorText";
 import { parseApiError } from "../utils/api-error";
@@ -66,14 +68,35 @@ watch(() => store.tiers, (newTiers) => {
   if (newTiers.length === 0) openMode.value = "A_LA_CARTE";
 }, { immediate: true });
 
-const showNotification = (msg: string, type: 'success' | 'error' | 'warning' = 'error') => {
-    notification.value = { show: true, message: msg, type };
+type NoticeType = "success" | "error" | "warning";
+const notification = ref<{ show: boolean; message: string; type: NoticeType }>({ show: false, message: "", type: "error" });
+const showNotification = (msg: string, type: NoticeType = "error") => {
+  notification.value = { show: true, message: msg, type };
 };
-const notification = ref({ show: false, message: '', type: 'error' });
+const noticeTitle = computed(() =>
+  notification.value.type === "error" ? t("common.errorTitle") : notification.value.type === "success" ? t("common.successTitle") : t("common.noticeTitle"),
+);
+const dialogOpen = (get: () => boolean, set: (v: boolean) => void) => computed({ get, set });
+const notificationOpen = dialogOpen(() => notification.value.show, (v) => (notification.value.show = v));
 
-const confirmModal = ref({ show: false, title: '', message: '', onConfirm: () => {} });
+const confirmModal = ref({ show: false, title: "", message: "", onConfirm: () => {} });
 const showConfirm = (title: string, message: string, onConfirm: () => void) => {
-    confirmModal.value = { show: true, title, message, onConfirm };
+  confirmModal.value = { show: true, title, message, onConfirm };
+};
+const confirmOpen = dialogOpen(() => confirmModal.value.show, (v) => (confirmModal.value.show = v));
+
+const seatsOf = (tb: Table | null) => Math.max(1, tb?.seats ?? 4);
+// keep the guest stepper within the table's seats whenever another table is picked
+watch(
+  () => activeTable.value?.id,
+  () => {
+    const cap = seatsOf(activeTable.value);
+    if (pax.value > cap) pax.value = cap;
+    editPax.value = activeTable.value?.pax ?? 1;
+  },
+);
+const incPax = () => {
+  if (pax.value < seatsOf(activeTable.value)) pax.value++;
 };
 
 const openTable = async () => {
@@ -84,7 +107,7 @@ const openTable = async () => {
     return;
   }
   try {
-    await store.openTable(activeTable.value.id, pax.value, tierId);
+    await store.openTable(activeTable.value.id, Math.min(pax.value, seatsOf(activeTable.value)), tierId);
   } catch (err) {
     if (parseApiError(err).code === "TABLE_OCCUPIED") {
       showNotification(t("errors.TABLE_OCCUPIED"), 'warning');
@@ -105,6 +128,7 @@ const frontendCustomerUrl = import.meta.env.VITE_CUSTOMER_FRONTEND_URL || "http:
 const showCheckoutModal = ref(false);
 const openCheckout = () => {
   if (activeTable.value) {
+    combineBillIds.value = [];
     showCheckoutModal.value = true;
   }
 };
@@ -118,7 +142,7 @@ const copyOrderLink = () => {
   if (activeTable.value?.sessionId) {
     const link = `${frontendCustomerUrl}/table/${activeTable.value.sessionId}`;
     navigator.clipboard.writeText(link);
-    showNotification("Order link copied to clipboard!", 'success');
+    showNotification(t("posModule.linkCopied"), "success");
   }
 };
 
@@ -176,80 +200,154 @@ const handlePrintQr = async () => {
   }, 500);
 };
 
-// Move & Merge Logics
-const showMoveModal = ref(false);
-const showMergeModal = ref(false);
-const selectedMoveTableId = ref("");
-const selectedMergeSessionId = ref("");
-const showMergeBillModal = ref(false);
-const selectedMergeBillSessionId = ref("");
+// ---- Group labels: tables combined with "รวมโต๊ะ" share a groupId; show a small G1, G2... badge
+const groupLabel = computed(() => {
+  const ids = [...new Set(store.tables.map((x) => x.groupId).filter((g): g is string => !!g))].sort();
+  return new Map(ids.map((id, i) => [id, i + 1]));
+});
+const groupNo = (tb: Table) => (tb.groupId ? groupLabel.value.get(tb.groupId) : undefined);
+const groupMates = computed(() =>
+  activeTable.value?.groupId ? store.tables.filter((x) => x.groupId === activeTable.value?.groupId && x.id !== activeTable.value?.id) : [],
+);
+const isQrPending = (tb: Table) => !!tb.sessionId && store.qrPendingSessionIds.includes(tb.sessionId);
 
-const availableToMove = computed(() => store.tables.filter(t => t.status === 'FREE' || t.status === 'CLEANING'));
-const availableToMerge = computed(() => store.tables.filter(t => (t.status === 'OCCUPIED' || t.status === 'CHECKING_BILL') && t.sessionId !== activeTable.value?.sessionId && t.sessionId != null));
+const isOpenTable = (tb: Table) => (tb.status === "OCCUPIED" || tb.status === "CHECKING_BILL") && !!tb.sessionId;
+/** other open tables the cashier can bill / group with this one */
+const otherOpenTables = computed(() => store.tables.filter((x) => isOpenTable(x) && x.sessionId !== activeTable.value?.sessionId));
+
+// ---- Move table: only free tables (FREE, or CLEANING with no session)
+const showMoveModal = ref(false);
+const selectedMoveTableId = ref("");
+const availableToMove = computed(() => store.tables.filter((x) => (x.status === "FREE" || x.status === "CLEANING") && !x.sessionId));
 
 const handleMoveTableClick = () => {
-    selectedMoveTableId.value = "";
-    showMoveModal.value = true;
+  selectedMoveTableId.value = "";
+  showMoveModal.value = true;
 };
-
-const handleMergeTableClick = () => {
-    selectedMergeSessionId.value = "";
-    showMergeModal.value = true;
-};
-
-const handleMergeBillClick = () => {
-    selectedMergeBillSessionId.value = "";
-    showMergeBillModal.value = true;
-};
-
 const confirmMoveTable = async () => {
-    if (!activeTable.value?.sessionId || !selectedMoveTableId.value) return;
-    try {
-        await store.moveTable(activeTable.value.sessionId, selectedMoveTableId.value);
-        showMoveModal.value = false;
-        setActiveTable(selectedMoveTableId.value); // Set active to new table
-        showNotification("ย้ายโต๊ะสำเร็จ", 'success');
-    } catch (err) {
-        showNotification("Failed to move table", 'error');
-    }
+  if (!activeTable.value?.sessionId || !selectedMoveTableId.value) return;
+  const target = selectedMoveTableId.value;
+  try {
+    await store.moveTable(activeTable.value.sessionId, target);
+    showMoveModal.value = false;
+    setActiveTable(target);
+    showNotification(t("posModule.movedOk"), "success");
+  } catch (err) {
+    showMoveModal.value = false;
+    showNotification(errorText(err), "error");
+  }
 };
 
-const confirmMergeTable = async () => {
-    if (!activeTable.value?.sessionId || !selectedMergeSessionId.value) return;
-    try {
-        await store.mergeTables(activeTable.value.sessionId, selectedMergeSessionId.value);
-        showMergeModal.value = false;
-        const targetTable = store.tables.find(t => t.sessionId === selectedMergeSessionId.value);
-        if (targetTable) setActiveTable(targetTable.id);
-        showNotification("รวมโต๊ะสำเร็จ", 'success');
-    } catch (err) {
-        showNotification("Failed to merge tables", 'error');
-    }
+// ---- Combine bills (รวมบิล) and combine tables (รวมโต๊ะ): pick other open tables
+const showCombineBillModal = ref(false);
+const showCombineTableModal = ref(false);
+const pickedSessionIds = ref<string[]>([]);
+const combineBillIds = ref<string[]>([]);
+const combineBusy = ref(false);
+
+const preselectGroup = () => {
+  const gid = activeTable.value?.groupId;
+  pickedSessionIds.value = gid ? otherOpenTables.value.filter((x) => x.groupId === gid).map((x) => x.sessionId as string) : [];
+};
+const handleCombineBillClick = () => {
+  preselectGroup();
+  showCombineBillModal.value = true;
+};
+const handleCombineTableClick = () => {
+  preselectGroup();
+  showCombineTableModal.value = true;
+};
+const togglePicked = (sessionId: string) => {
+  pickedSessionIds.value = pickedSessionIds.value.includes(sessionId)
+    ? pickedSessionIds.value.filter((x) => x !== sessionId)
+    : [...pickedSessionIds.value, sessionId];
 };
 
-const confirmMergeBill = async () => {
-    if (!activeTable.value?.sessionId || !selectedMergeBillSessionId.value) return;
-    try {
-        await store.mergeTables(activeTable.value.sessionId, selectedMergeBillSessionId.value);
-        showMergeBillModal.value = false;
-        const targetTable = store.tables.find(t => t.sessionId === selectedMergeBillSessionId.value);
-        if (targetTable) setActiveTable(targetTable.id);
-        showNotification("รวมบิลสำเร็จ", 'success');
-    } catch (err) {
-        showNotification("Failed to merge bills", 'error');
-    }
+// รวมบิล: one combined bill, paid once through the same checkout modal
+const goCombinedCheckout = () => {
+  if (pickedSessionIds.value.length === 0) return;
+  combineBillIds.value = [...pickedSessionIds.value];
+  showCombineBillModal.value = false;
+  showCheckoutModal.value = true;
+};
+
+// รวมโต๊ะ: only groups the tables (orders and bills stay per table)
+const confirmCombineTables = async () => {
+  if (!activeTable.value?.sessionId || pickedSessionIds.value.length === 0 || combineBusy.value) return;
+  combineBusy.value = true;
+  try {
+    await store.combineTables(activeTable.value.sessionId, pickedSessionIds.value);
+    showCombineTableModal.value = false;
+    showNotification(t("posModule.combinedOk"), "success");
+  } catch (err) {
+    showCombineTableModal.value = false;
+    showNotification(errorText(err), "error");
+  } finally {
+    combineBusy.value = false;
+  }
+};
+const ungroup = async () => {
+  if (!activeTable.value?.sessionId) return;
+  try {
+    await store.ungroupTable(activeTable.value.sessionId);
+    showNotification(t("posModule.ungroupedOk"), "success");
+  } catch (err) {
+    showNotification(errorText(err), "error");
+  }
+};
+
+// ---- Guests on an open table (1..seats)
+const editPax = ref(1);
+const paxChanged = computed(() => editPax.value !== (activeTable.value?.pax ?? editPax.value));
+watch(() => activeTable.value?.pax, (v) => {
+  if (v) editPax.value = v;
+});
+const incEditPax = () => {
+  if (editPax.value < seatsOf(activeTable.value)) editPax.value++;
+};
+const savePax = async () => {
+  if (!activeTable.value?.sessionId || !paxChanged.value) return;
+  try {
+    await store.updateGuests(activeTable.value.sessionId, editPax.value);
+    showNotification(t("posModule.guestsSaved"), "success");
+  } catch (err) {
+    editPax.value = activeTable.value?.pax ?? 1;
+    showNotification(errorText(err), "error");
+  }
+};
+
+// ---- Close an empty table (UPOS "ปิดโต๊ะ"): only when nothing was ordered; differs from paying
+const hasOrderedItems = computed(() =>
+  (activeTable.value?.rawOrders ?? []).some((o) => o.items.some((i) => i.status !== "CANCELLED")),
+);
+const canCloseEmpty = computed(() => !!activeTable.value?.sessionId && activeTable.value.status === "OCCUPIED" && !hasOrderedItems.value);
+const showCloseModal = ref(false);
+const closeBusy = ref(false);
+const confirmCloseTable = async () => {
+  if (!activeTable.value?.sessionId || closeBusy.value) return;
+  closeBusy.value = true;
+  try {
+    await store.closeEmptyTable(activeTable.value.sessionId);
+    showCloseModal.value = false;
+    showNotification(t("posModule.closedOk"), "success");
+  } catch (err) {
+    showCloseModal.value = false;
+    showNotification(errorText(err), "error"); // e.g. HAS_ITEMS if an order arrived meanwhile
+  } finally {
+    closeBusy.value = false;
+  }
 };
 
 const cleanTable = async () => {
-  if (activeTable.value && activeTable.value.status === 'CLEANING') {
-    showConfirm(
-      'ยืนยันการทำความสะอาด',
-      `ยืนยันการทำความสะอาดโต๊ะ ${activeTable.value.number} เสร็จสิ้นหรือไม่?`,
-      async () => {
+  if (activeTable.value && activeTable.value.status === "CLEANING") {
+    showConfirm(t("posModule.cleanConfirmTitle"), t("posModule.cleanConfirmBody", { n: activeTable.value.number }), async () => {
+      try {
         await store.markTableCleaned(activeTable.value!.id);
-        showNotification("ทำความสะอาดเสร็จสิ้น", 'success');
+        showNotification(t("posModule.cleanDone"), "success");
+      } catch (err) {
+        showNotification(errorText(err), "error");
       }
-    );
+    });
   }
 };
 </script>
@@ -281,13 +379,13 @@ const cleanTable = async () => {
       </div>
       <div v-if="store.error" class="mb-4 p-4 bg-red-50 border border-red-200 rounded-xl text-red-700 font-medium">
         {{ store.error }}
-        <button @click="store.fetchInitialData" class="ml-4 underline">Try Again</button>
+        <button type="button" class="ml-4 underline" @click="store.fetchInitialData">{{ t("posModule.retry") }}</button>
       </div>
 
       <div v-if="!store.loading && Object.keys(tablesByZone).length === 0" class="flex flex-col items-center justify-center py-24 text-slate-400">
         <Monitor class="w-16 h-16 opacity-10 mb-4" />
-        <h3 class="text-xl font-bold text-slate-400">No zones or tables found.</h3>
-        <p class="mt-2">Use Admin Settings to create zones and tables.</p>
+        <h3 class="text-xl font-bold text-slate-400">{{ t("posModule.noZones") }}</h3>
+        <p class="mt-2">{{ t("posModule.noZonesHint") }}</p>
       </div>
 
       <div class="space-y-12">
@@ -295,9 +393,9 @@ const cleanTable = async () => {
           <h3 class="text-lg font-bold text-slate-400 uppercase tracking-widest mb-6 flex items-center">
             <span class="w-8 h-px bg-slate-200 mr-4"></span>
             {{ zone }}
-            <span class="ml-3 text-xs font-medium text-slate-300">({{ tables.length }} Tables)</span>
-            <button v-if="tables.length > TABLES_PER_ZONE" @click="goToZoneTables(zone as string)" class="ml-4 px-4 py-1.5 text-xs font-bold bg-indigo-100 text-indigo-700 rounded-lg hover:bg-indigo-200 transition-all active:scale-95">
-              ดูโต๊ะทั้งหมด ({{ tables.length }})
+            <span class="ml-3 text-xs font-medium text-slate-300">{{ t("posModule.tablesCount", { n: tables.length }) }}</span>
+            <button v-if="tables.length > TABLES_PER_ZONE" type="button" class="ml-4 px-4 py-1.5 text-xs font-bold bg-indigo-100 text-indigo-700 rounded-lg hover:bg-indigo-200 transition-all active:scale-95" @click="goToZoneTables(zone as string)">
+              {{ t("posModule.viewAllTables", { n: tables.length }) }}
             </button>
           </h3>
           <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-6">
@@ -309,7 +407,9 @@ const cleanTable = async () => {
                 table.status === 'CHECKING_BILL' ? 'bg-amber-50/50 border-amber-200' : '',
                 table.status === 'CLEANING' ? 'bg-slate-50 border-slate-200 outline-dashed outline-1 outline-slate-300' : ''
               ]" 
-              @click="setActiveTable(table.id)">
+              role="button" tabindex="0" :aria-pressed="activeTable?.id === table.id"
+              :aria-label="`${t('posModule.table')} ${table.number} ${getStatusLabel(table.status)}`"
+              @click="setActiveTable(table.id)" @keydown.enter.prevent="setActiveTable(table.id)" @keydown.space.prevent="setActiveTable(table.id)">
               
               <!-- Left accent bar for active statuses -->
               <div v-if="table.status === 'OCCUPIED'" class="absolute left-0 top-0 bottom-0 w-1.5 bg-indigo-600"></div>
@@ -325,7 +425,11 @@ const cleanTable = async () => {
                       ]">
                       {{ table.number }}
                     </span>
-                    <span v-if="table.status === 'OCCUPIED'" class="text-[9px] font-black text-indigo-400 uppercase tracking-widest mt-1">active session</span>
+                    <span v-if="table.status === 'OCCUPIED'" class="text-[9px] font-black text-indigo-400 uppercase tracking-widest mt-1">{{ t("posModule.activeSession") }}</span>
+                    <span class="flex flex-wrap gap-1 mt-1">
+                      <span v-if="groupNo(table)" class="inline-flex items-center gap-1 text-[10px] font-black px-1.5 py-0.5 rounded-md bg-teal-100 text-teal-700" data-test="group-badge"><Link2 class="w-3 h-3" aria-hidden="true" />{{ t("posModule.groupBadge", { g: groupNo(table) }) }}</span>
+                      <span v-if="isQrPending(table)" class="inline-flex items-center gap-1 text-[10px] font-black px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-700"><QrCode class="w-3 h-3" aria-hidden="true" />{{ t("posModule.qrWaitingBadge") }}</span>
+                    </span>
                   </div>
                   <span :class="['text-[10px] font-black uppercase tracking-widest px-3 py-1.5 rounded-xl border-2 shadow-sm', getStatusColor(table.status)]">
                     {{ getStatusLabel(table.status) }}
@@ -368,7 +472,7 @@ const cleanTable = async () => {
         <div class="p-8 border-b border-slate-100 bg-slate-50/50">
           <div class="flex items-center justify-between mb-2">
             <h3 class="text-3xl font-black text-slate-800">{{ t("posModule.table") }} {{ activeTable?.number }}</h3>
-            <button @click="setActiveTable(null)" class="text-slate-400 hover:text-slate-600">×</button>
+            <button type="button" :aria-label="t('common.close')" class="text-slate-400 hover:text-slate-600 text-2xl leading-none px-2" @click="setActiveTable(null)"><span aria-hidden="true">×</span></button>
           </div>
           <p class="text-sm font-medium text-slate-500">{{ activeTable?.zone }} {{ t("posModule.zone") }}</p>
         </div>
@@ -376,7 +480,7 @@ const cleanTable = async () => {
           <div v-if="activeTable.status === 'FREE' || activeTable.status === 'CLEANING'" class="space-y-4">
             <button v-if="activeTable.status === 'CLEANING'" @click="cleanTable" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl h-14 flex items-center justify-center space-x-3 text-lg font-bold shadow-md transition-all active:scale-95 mb-4 border border-emerald-500/20">
               <Sparkles class="w-6 h-6" />
-              <span>ทำความสะอาดเสร็จสิ้น</span>
+              <span>{{ t("posModule.cleanDone") }}</span>
             </button>
             <button @click="openTable" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl h-14 flex items-center justify-center space-x-3 text-lg font-bold shadow-md transition-all active:scale-95 border border-indigo-500/20">
               <UserPlus class="w-6 h-6" />
@@ -406,16 +510,17 @@ const cleanTable = async () => {
               </fieldset>
 
               <div class="p-4 bg-slate-50 rounded-xl border border-slate-200">
-                <p class="text-[10px] text-slate-400 mb-2 font-black uppercase tracking-widest">{{ t("posModule.adults") }}</p>
-                <div class="flex items-center justify-between bg-white p-2 rounded-lg border border-slate-100">
-                    <button type="button" :aria-label="t('order.decrease')" @click="pax > 1 ? pax-- : null" class="w-10 h-10 rounded-lg flex items-center justify-center text-slate-400 hover:text-indigo-600 transition-colors">
-                      <Minus class="w-5 h-5" />
+                <p id="open-guests-label" class="text-[10px] text-slate-400 mb-2 font-black uppercase tracking-widest">{{ t("posModule.adults") }}</p>
+                <div class="flex items-center justify-between bg-white p-2 rounded-lg border border-slate-100" role="group" aria-labelledby="open-guests-label">
+                    <button type="button" :disabled="pax <= 1" :aria-label="t('order.decrease')" @click="pax > 1 ? pax-- : null" class="w-10 h-10 rounded-lg flex items-center justify-center text-slate-400 hover:text-indigo-600 transition-colors disabled:opacity-30">
+                      <Minus class="w-5 h-5" aria-hidden="true" />
                     </button>
-                    <span class="text-2xl font-black text-slate-800">{{ pax }}</span>
-                    <button type="button" :aria-label="t('order.increase')" @click="pax++" class="w-10 h-10 rounded-lg flex items-center justify-center text-slate-400 hover:text-indigo-600 transition-colors">
-                      <Plus class="w-5 h-5" />
+                    <span class="text-2xl font-black text-slate-800" aria-live="polite">{{ pax }}</span>
+                    <button type="button" :disabled="pax >= seatsOf(activeTable)" :aria-label="t('order.increase')" @click="incPax" class="w-10 h-10 rounded-lg flex items-center justify-center text-slate-400 hover:text-indigo-600 transition-colors disabled:opacity-30">
+                      <Plus class="w-5 h-5" aria-hidden="true" />
                     </button>
                 </div>
+                <p class="mt-2 text-[11px] font-bold text-slate-500" data-test="capacity">{{ t("posModule.capacity", { n: seatsOf(activeTable) }) }}</p>
               </div>
             </div>
           </div>
@@ -432,19 +537,40 @@ const cleanTable = async () => {
               <p class="text-[10px] text-indigo-400 mt-2 text-center opacity-70">{{ t("posModule.checkout.printQrSub") }}</p>
             </div>
             <div class="grid grid-cols-2 gap-3 mb-3">
-              <button @click="handleMoveTableClick" class="flex items-center justify-center p-3 text-sm font-bold text-indigo-700 bg-indigo-100 hover:bg-indigo-200 rounded-xl transition-all shadow-sm active:scale-95 space-x-2">
-                <ArrowRightLeft class="w-4 h-4" />
+              <button type="button" class="flex items-center justify-center p-3 text-sm font-bold text-indigo-700 bg-indigo-100 hover:bg-indigo-200 rounded-xl transition-all shadow-sm active:scale-95 space-x-2" @click="handleMoveTableClick">
+                <ArrowRightLeft class="w-4 h-4" aria-hidden="true" />
                 <span>{{ t('posModule.moveTable') }}</span>
               </button>
-              <button @click="handleMergeTableClick" class="flex items-center justify-center p-3 text-sm font-bold text-teal-700 bg-teal-100 hover:bg-teal-200 rounded-xl transition-all shadow-sm active:scale-95 space-x-2">
-                <GitMerge class="w-4 h-4" />
-                <span>{{ t('posModule.mergeTable') }}</span>
+              <button type="button" class="flex items-center justify-center p-3 text-sm font-bold text-teal-700 bg-teal-100 hover:bg-teal-200 rounded-xl transition-all shadow-sm active:scale-95 space-x-2" @click="handleCombineTableClick">
+                <GitMerge class="w-4 h-4" aria-hidden="true" />
+                <span>{{ t('posModule.combineTable') }}</span>
               </button>
             </div>
-            <button @click="handleMergeBillClick" class="w-full flex items-center justify-center p-3 text-sm font-bold text-purple-700 bg-purple-100 hover:bg-purple-200 rounded-xl transition-all shadow-sm active:scale-95 space-x-2 mb-4">
-              <Library class="w-4 h-4" />
-              <span>รวมบิล</span>
+            <button type="button" class="w-full flex items-center justify-center p-3 text-sm font-bold text-purple-700 bg-purple-100 hover:bg-purple-200 rounded-xl transition-all shadow-sm active:scale-95 space-x-2 mb-4" @click="handleCombineBillClick">
+              <Library class="w-4 h-4" aria-hidden="true" />
+              <span>{{ t('posModule.combineBill') }}</span>
             </button>
+
+            <div v-if="activeTable.groupId" class="p-3 rounded-xl bg-teal-50 border border-teal-100 flex items-center justify-between gap-2" data-test="group-info">
+              <p class="text-xs font-bold text-teal-800 flex items-center gap-1.5"><Link2 class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />{{ t("posModule.groupWith", { tables: groupMates.map((x) => x.number).join(", ") }) }}</p>
+              <button type="button" class="shrink-0 flex items-center gap-1 text-[11px] font-black px-2.5 py-1.5 rounded-lg bg-white border border-teal-200 text-teal-700 hover:bg-teal-100" @click="ungroup"><Unlink class="w-3 h-3" aria-hidden="true" />{{ t("posModule.ungroup") }}</button>
+            </div>
+
+            <!-- guests on this open table: 1..seats -->
+            <div class="p-4 bg-slate-50 rounded-xl border border-slate-200">
+              <div class="flex items-center justify-between mb-2">
+                <p id="edit-guests-label" class="text-[10px] text-slate-400 font-black uppercase tracking-widest flex items-center gap-1"><Pencil class="w-3 h-3" aria-hidden="true" />{{ t("posModule.editGuests") }}</p>
+                <span class="text-[11px] font-bold text-slate-500">{{ t("posModule.capacity", { n: seatsOf(activeTable) }) }}</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <div class="flex-1 flex items-center justify-between bg-white p-1.5 rounded-lg border border-slate-100" role="group" aria-labelledby="edit-guests-label">
+                  <button type="button" :disabled="editPax <= 1" :aria-label="t('order.decrease')" class="w-9 h-9 rounded-lg flex items-center justify-center text-slate-400 hover:text-indigo-600 disabled:opacity-30" @click="editPax > 1 ? editPax-- : null"><Minus class="w-4 h-4" aria-hidden="true" /></button>
+                  <span class="text-xl font-black text-slate-800" aria-live="polite" data-test="edit-pax">{{ editPax }}</span>
+                  <button type="button" :disabled="editPax >= seatsOf(activeTable)" :aria-label="t('order.increase')" class="w-9 h-9 rounded-lg flex items-center justify-center text-slate-400 hover:text-indigo-600 disabled:opacity-30" @click="incEditPax"><Plus class="w-4 h-4" aria-hidden="true" /></button>
+                </div>
+                <button type="button" :disabled="!paxChanged" class="px-4 h-12 rounded-lg bg-indigo-600 text-white text-sm font-black hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed" @click="savePax">{{ t("posModule.saveGuests") }}</button>
+              </div>
+            </div>
             <div class="flex flex-wrap items-center gap-2">
               <span class="inline-flex items-center gap-1.5 text-xs font-black px-2.5 py-1 rounded-lg" :class="activeTable.mode === 'BUFFET' ? 'bg-emerald-600 text-white' : 'bg-slate-700 text-white'">
                 <Utensils class="w-3.5 h-3.5" aria-hidden="true" />
@@ -479,110 +605,109 @@ const cleanTable = async () => {
               <Receipt class="w-6 h-6" />
               <span>{{ t("posModule.checkout.title") }}</span>
             </button>
+            <div v-if="canCloseEmpty" class="pt-2 border-t border-slate-100">
+              <button type="button" class="w-full flex items-center justify-center gap-2 h-12 rounded-xl border-2 border-slate-200 text-slate-600 font-bold text-sm hover:bg-slate-50 transition-all" data-test="close-empty" @click="showCloseModal = true">
+                <DoorClosed class="w-5 h-5" aria-hidden="true" />{{ t("posModule.closeTable") }}
+              </button>
+              <p class="mt-2 text-[11px] text-slate-500 leading-snug">{{ t("posModule.closeTableExplain") }}</p>
+            </div>
           </div>
         </div>
       </div>
     </aside>
   </div>
 
-  <!-- Move Table Modal -->
-  <div v-if="showMoveModal" class="fixed inset-0 z-50 flex items-center justify-center">
-    <div class="absolute inset-0 bg-slate-900/50 backdrop-blur-sm" @click="showMoveModal = false"></div>
-    <div class="relative bg-white w-full max-w-md rounded-3xl shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200 p-8">
-        <h3 class="text-xl font-black text-slate-800 tracking-tight mb-2">{{ t('posModule.moveTable') }} {{ activeTable?.number }}</h3>
-        <p class="text-sm text-slate-500 mb-6">{{ t('posModule.selectTargetTable') }}</p>
-        
-        <div class="space-y-4 mb-8">
-            <select v-model="selectedMoveTableId" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-slate-700 font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500">
-                <option value="" disabled>{{ t('posModule.selectTargetTable') }}...</option>
-                <option v-for="tbl in availableToMove" :key="tbl.id" :value="tbl.id">{{ t('posModule.table') }} {{ tbl.number }} ({{ tbl.zone }})</option>
-            </select>
-        </div>
-
-        <div class="flex space-x-3">
-            <button @click="showMoveModal = false" class="flex-1 py-3 px-4 rounded-xl font-bold bg-slate-100 text-slate-500 hover:bg-slate-200 transition-colors">{{ t('posModule.checkout.cancel') }}</button>
-            <button @click="confirmMoveTable" :disabled="!selectedMoveTableId" class="flex-1 py-3 px-4 rounded-xl font-bold bg-indigo-600 text-white shadow-lg shadow-indigo-200 disabled:opacity-50 disabled:cursor-not-allowed hover:bg-indigo-700 transition-colors active:scale-95">{{ t('posModule.moveTable') }}</button>
-        </div>
+  <!-- Move table: only free tables -->
+  <TableDialog v-model="showMoveModal" :title="`${t('posModule.moveTable')} ${activeTable?.number ?? ''}`" :subtitle="t('posModule.moveHint')">
+    <p v-if="availableToMove.length === 0" class="py-6 text-center text-sm font-bold text-slate-400" data-test="move-empty">{{ t("posModule.noTablesToPick") }}</p>
+    <div v-else>
+      <label for="move-target" class="block text-[10px] text-slate-400 mb-1 font-black uppercase tracking-widest">{{ t("posModule.selectTargetTable") }}</label>
+      <select id="move-target" v-model="selectedMoveTableId" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-slate-700 font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500">
+        <option value="" disabled>{{ t("posModule.selectTargetTable") }}...</option>
+        <option v-for="tbl in availableToMove" :key="tbl.id" :value="tbl.id">{{ t("posModule.table") }} {{ tbl.number }} ({{ tbl.zone }})</option>
+      </select>
     </div>
-  </div>
-
-  <!-- Merge Table Modal -->
-  <div v-if="showMergeModal" class="fixed inset-0 z-50 flex items-center justify-center">
-    <div class="absolute inset-0 bg-slate-900/50 backdrop-blur-sm" @click="showMergeModal = false"></div>
-    <div class="relative bg-white w-full max-w-md rounded-3xl shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200 p-8">
-        <h3 class="text-xl font-black text-slate-800 tracking-tight mb-2">{{ t('posModule.mergeTable') }} {{ activeTable?.number }}</h3>
-        <p class="text-sm text-slate-500 mb-6">{{ t('posModule.selectBaseTable') }}</p>
-        
-        <div class="space-y-4 mb-8">
-            <select v-model="selectedMergeSessionId" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-slate-700 font-bold focus:outline-none focus:ring-2 focus:ring-teal-500">
-                <option value="" disabled>{{ t('posModule.selectBaseTable') }}...</option>
-                <option v-for="tbl in availableToMerge" :key="tbl.id" :value="tbl.sessionId">{{ t('posModule.table') }} {{ tbl.number }} ({{ tbl.zone }})</option>
-            </select>
-        </div>
-
-        <div class="flex space-x-3">
-            <button @click="showMergeModal = false" class="flex-1 py-3 px-4 rounded-xl font-bold bg-slate-100 text-slate-500 hover:bg-slate-200 transition-colors">{{ t('posModule.checkout.cancel') }}</button>
-            <button @click="confirmMergeTable" :disabled="!selectedMergeSessionId" class="flex-1 py-3 px-4 rounded-xl font-bold bg-teal-600 text-white shadow-lg shadow-teal-200 disabled:opacity-50 disabled:cursor-not-allowed hover:bg-teal-700 transition-colors active:scale-95">{{ t('posModule.mergeTable') }}</button>
-        </div>
-    </div>
-  </div>
-
-  <!-- Merge Bill Modal -->
-  <div v-if="showMergeBillModal" class="fixed inset-0 z-50 flex items-center justify-center">
-    <div class="absolute inset-0 bg-slate-900/50 backdrop-blur-sm" @click="showMergeBillModal = false"></div>
-    <div class="relative bg-white w-full max-w-md rounded-3xl shadow-2xl overflow-hidden animate-in zoom-in-95 duration-200 p-8">
-        <h3 class="text-xl font-black text-slate-800 tracking-tight mb-2">รวมบิลเข้ากับโต๊ะอื่น</h3>
-        <p class="text-sm text-slate-500 mb-6">เลือกโต๊ะหลักที่ต้องการโอนรายการอาหารไปรวม</p>
-        
-        <div class="space-y-4 mb-8">
-            <select v-model="selectedMergeBillSessionId" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-slate-700 font-bold focus:outline-none focus:ring-2 focus:ring-purple-500">
-                <option value="" disabled>เลือกโต๊ะปลายทาง...</option>
-                <option v-for="tbl in availableToMerge" :key="tbl.id" :value="tbl.sessionId">{{ t('posModule.table') }} {{ tbl.number }} ({{ tbl.zone }})</option>
-            </select>
-        </div>
-
-        <div class="flex space-x-3">
-            <button @click="showMergeBillModal = false" class="flex-1 py-3 px-4 rounded-xl font-bold bg-slate-100 text-slate-500 hover:bg-slate-200 transition-colors">{{ t('posModule.checkout.cancel') }}</button>
-            <button @click="confirmMergeBill" :disabled="!selectedMergeBillSessionId" class="flex-1 py-3 px-4 rounded-xl font-bold bg-purple-600 text-white shadow-lg shadow-purple-200 disabled:opacity-50 disabled:cursor-not-allowed hover:bg-purple-700 transition-colors active:scale-95">ยืนยันรวมบิล</button>
-        </div>
-    </div>
-  </div>
-
-  <CheckoutModal v-model="showCheckoutModal" :table="activeTable" @checkout-success="handleCheckoutSuccess" />
-  
-  <div v-if="confirmModal.show" class="fixed inset-0 z-[100] flex items-center justify-center p-6 text-slate-900">
-    <div class="absolute inset-0 bg-slate-900/60 backdrop-blur-md animate-in fade-in duration-300" @click="confirmModal.show = false"></div>
-    <div class="bg-white w-full max-w-md rounded-[40px] shadow-2xl relative overflow-hidden animate-in zoom-in-95 duration-300 p-10 flex flex-col items-center text-center">
-      <div class="w-20 h-20 bg-indigo-50 text-indigo-500 rounded-[32px] flex items-center justify-center mb-6 shadow-xl shadow-indigo-100/50">
-        <Sparkles class="w-10 h-10" />
+    <template #footer>
+      <div class="flex space-x-3">
+        <button type="button" class="flex-1 py-3 px-4 rounded-xl font-bold bg-slate-100 text-slate-500 hover:bg-slate-200 transition-colors" @click="showMoveModal = false">{{ t("common.cancel") }}</button>
+        <button type="button" :disabled="!selectedMoveTableId" class="flex-1 py-3 px-4 rounded-xl font-bold bg-indigo-600 text-white shadow-lg shadow-indigo-200 disabled:opacity-50 disabled:cursor-not-allowed hover:bg-indigo-700 transition-colors active:scale-95" @click="confirmMoveTable">{{ t("posModule.moveConfirm") }}</button>
       </div>
-      <h3 class="text-2xl font-black text-slate-800 tracking-tighter uppercase italic mb-2">{{ confirmModal.title }}</h3>
-      <p class="text-slate-500 font-bold text-sm leading-relaxed mb-8">{{ confirmModal.message }}</p>
-      <div class="grid grid-cols-2 gap-4 w-full">
-        <button @click="confirmModal.show = false" class="h-16 bg-slate-100 text-slate-500 rounded-3xl font-black uppercase tracking-widest text-xs hover:bg-slate-200 transition-all">ยกเลิก</button>
-        <button @click="confirmModal.onConfirm(); confirmModal.show = false" class="h-16 bg-indigo-600 text-white rounded-3xl font-black uppercase tracking-widest text-xs shadow-xl hover:bg-indigo-700 transition-all">ยืนยัน</button>
-      </div>
-    </div>
-  </div>
+    </template>
+  </TableDialog>
 
-  <div v-if="notification.show" class="fixed inset-0 z-[200] flex items-center justify-center p-6 text-slate-900">
-    <div class="absolute inset-0 bg-slate-900/60 backdrop-blur-md animate-in fade-in duration-300" @click="notification.show = false"></div>
-    <div class="bg-white w-full max-w-md rounded-[40px] shadow-2xl relative overflow-hidden animate-in zoom-in-95 duration-300 p-10 flex flex-col items-center text-center">
-      <div :class="[
-        'w-20 h-20 rounded-[32px] flex items-center justify-center mb-6 shadow-xl',
-        notification.type === 'error' ? 'bg-red-50 text-red-500 shadow-red-100/50' : 
-        notification.type === 'success' ? 'bg-emerald-50 text-emerald-500 shadow-emerald-100/50' : 
-        'bg-amber-50 text-amber-500 shadow-amber-100/50'
-      ]">
-        <component :is="notification.type === 'success' ? Check : (notification.type === 'error' ? Bell : Info)" class="w-10 h-10" />
+  <!-- Combine bills (รวมบิล) -->
+  <TableDialog v-model="showCombineBillModal" :title="t('posModule.combineBillTitle', { n: activeTable?.number ?? '' })" :subtitle="t('posModule.combineBillHint')">
+    <p v-if="otherOpenTables.length === 0" class="py-6 text-center text-sm font-bold text-slate-400" data-test="combine-empty">{{ t("posModule.noTablesToPick") }}</p>
+    <fieldset v-else class="space-y-2">
+      <legend class="sr-only">{{ t("posModule.pickTables") }}</legend>
+      <label v-for="tbl in otherOpenTables" :key="tbl.id" class="flex items-center gap-3 px-4 py-3 rounded-xl border cursor-pointer text-sm font-bold transition-colors focus-within:ring-2 focus-within:ring-purple-300" :class="pickedSessionIds.includes(tbl.sessionId as string) ? 'border-purple-400 bg-purple-50 text-purple-800' : 'border-slate-200 text-slate-600 hover:bg-slate-50'">
+        <input type="checkbox" class="w-4 h-4 accent-purple-600" :checked="pickedSessionIds.includes(tbl.sessionId as string)" @change="togglePicked(tbl.sessionId as string)" />
+        <span class="flex-1">{{ t("posModule.table") }} {{ tbl.number }} <span class="text-xs font-medium text-slate-400">({{ tbl.zone }})</span></span>
+        <span v-if="activeTable?.groupId && tbl.groupId === activeTable.groupId" class="text-[10px] font-black px-1.5 py-0.5 rounded-md bg-teal-100 text-teal-700">{{ t("posModule.inGroup") }}</span>
+      </label>
+    </fieldset>
+    <template #footer>
+      <div class="flex space-x-3">
+        <button type="button" class="flex-1 py-3 px-4 rounded-xl font-bold bg-slate-100 text-slate-500 hover:bg-slate-200 transition-colors" @click="showCombineBillModal = false">{{ t("common.cancel") }}</button>
+        <button type="button" :disabled="pickedSessionIds.length === 0" class="flex-1 py-3 px-4 rounded-xl font-bold bg-purple-600 text-white shadow-lg shadow-purple-200 disabled:opacity-50 disabled:cursor-not-allowed hover:bg-purple-700 transition-colors active:scale-95" @click="goCombinedCheckout">{{ t("posModule.combineBillGo", { n: pickedSessionIds.length + 1 }) }}</button>
       </div>
-      <h3 class="text-xl font-black text-slate-800 tracking-tighter uppercase italic mb-2">
-        {{ notification.type === 'error' ? 'เกิดข้อผิดพลาด' : notification.type === 'success' ? 'สำเร็จ' : 'แจ้งเตือน' }}
-      </h3>
-      <p class="text-slate-500 font-bold text-sm leading-relaxed mb-8">{{ notification.message }}</p>
-      <button @click="notification.show = false" class="w-full h-16 bg-slate-900 hover:bg-black text-white rounded-3xl font-black uppercase tracking-widest text-xs shadow-xl transition-all">ตกลง</button>
+    </template>
+  </TableDialog>
+
+  <!-- Combine tables (รวมโต๊ะ): group only -->
+  <TableDialog v-model="showCombineTableModal" :title="t('posModule.combineTableTitle', { n: activeTable?.number ?? '' })" :subtitle="t('posModule.combineTableHint')">
+    <p v-if="otherOpenTables.length === 0" class="py-6 text-center text-sm font-bold text-slate-400">{{ t("posModule.noTablesToPick") }}</p>
+    <fieldset v-else class="space-y-2">
+      <legend class="sr-only">{{ t("posModule.pickTables") }}</legend>
+      <label v-for="tbl in otherOpenTables" :key="tbl.id" class="flex items-center gap-3 px-4 py-3 rounded-xl border cursor-pointer text-sm font-bold transition-colors focus-within:ring-2 focus-within:ring-teal-300" :class="pickedSessionIds.includes(tbl.sessionId as string) ? 'border-teal-400 bg-teal-50 text-teal-800' : 'border-slate-200 text-slate-600 hover:bg-slate-50'">
+        <input type="checkbox" class="w-4 h-4 accent-teal-600" :checked="pickedSessionIds.includes(tbl.sessionId as string)" @change="togglePicked(tbl.sessionId as string)" />
+        <span class="flex-1">{{ t("posModule.table") }} {{ tbl.number }} <span class="text-xs font-medium text-slate-400">({{ tbl.zone }})</span></span>
+        <span v-if="activeTable?.groupId && tbl.groupId === activeTable.groupId" class="text-[10px] font-black px-1.5 py-0.5 rounded-md bg-teal-100 text-teal-700">{{ t("posModule.inGroup") }}</span>
+      </label>
+    </fieldset>
+    <template #footer>
+      <div class="flex space-x-3">
+        <button type="button" class="flex-1 py-3 px-4 rounded-xl font-bold bg-slate-100 text-slate-500 hover:bg-slate-200 transition-colors" @click="showCombineTableModal = false">{{ t("common.cancel") }}</button>
+        <button type="button" :disabled="pickedSessionIds.length === 0 || combineBusy" class="flex-1 py-3 px-4 rounded-xl font-bold bg-teal-600 text-white shadow-lg shadow-teal-200 disabled:opacity-50 disabled:cursor-not-allowed hover:bg-teal-700 transition-colors active:scale-95" @click="confirmCombineTables">{{ t("posModule.combineTableGo", { n: pickedSessionIds.length + 1 }) }}</button>
+      </div>
+    </template>
+  </TableDialog>
+
+  <!-- Close an empty table -->
+  <TableDialog v-model="showCloseModal" :title="t('posModule.closeTableTitle', { n: activeTable?.number ?? '' })" :subtitle="t('posModule.closeTableBody')">
+    <p class="text-xs text-slate-500 leading-relaxed">{{ t("posModule.closeTableExplain") }}</p>
+    <template #footer>
+      <div class="flex space-x-3">
+        <button type="button" class="flex-1 py-3 px-4 rounded-xl font-bold bg-slate-100 text-slate-500 hover:bg-slate-200 transition-colors" @click="showCloseModal = false">{{ t("common.cancel") }}</button>
+        <button type="button" :disabled="closeBusy" class="flex-1 py-3 px-4 rounded-xl font-bold bg-slate-800 text-white hover:bg-slate-900 disabled:opacity-50 transition-colors active:scale-95" data-test="close-confirm" @click="confirmCloseTable">{{ t("posModule.closeTable") }}</button>
+      </div>
+    </template>
+  </TableDialog>
+
+  <CheckoutModal v-model="showCheckoutModal" :table="activeTable" :with-session-ids="combineBillIds" @checkout-success="handleCheckoutSuccess" />
+
+  <!-- Generic confirm -->
+  <TableDialog v-model="confirmOpen" :title="confirmModal.title" :subtitle="confirmModal.message" z="z-[130]">
+    <template #footer>
+      <div class="grid grid-cols-2 gap-3">
+        <button type="button" class="py-3 bg-slate-100 text-slate-500 rounded-xl font-bold hover:bg-slate-200 transition-all" @click="confirmModal.show = false">{{ t("common.cancel") }}</button>
+        <button type="button" class="py-3 bg-indigo-600 text-white rounded-xl font-bold shadow-lg hover:bg-indigo-700 transition-all" @click="confirmModal.onConfirm(); confirmModal.show = false">{{ t("common.confirm") }}</button>
+      </div>
+    </template>
+  </TableDialog>
+
+  <!-- Notice (success / error / warning) -->
+  <TableDialog v-model="notificationOpen" :title="noticeTitle" z="z-[200]" hide-close>
+    <div class="flex items-start gap-4" role="alert">
+      <div :class="['w-12 h-12 shrink-0 rounded-2xl flex items-center justify-center', notification.type === 'error' ? 'bg-red-50 text-red-500' : notification.type === 'success' ? 'bg-emerald-50 text-emerald-500' : 'bg-amber-50 text-amber-500']">
+        <component :is="notification.type === 'success' ? Check : (notification.type === 'error' ? Bell : Info)" class="w-6 h-6" aria-hidden="true" />
+      </div>
+      <p class="text-slate-600 font-bold text-sm leading-relaxed pt-1">{{ notification.message }}</p>
     </div>
-  </div>
+    <template #footer>
+      <button type="button" class="w-full h-12 bg-slate-900 hover:bg-black text-white rounded-xl font-bold shadow-xl transition-all" @click="notification.show = false">{{ t("common.ok") }}</button>
+    </template>
+  </TableDialog>
 
   <div v-if="isPrinting" class="hidden print:block print:fixed print:inset-0 print:bg-white print:z-[9999]">
     <div class="flex flex-col items-center justify-center h-full p-8 text-center bg-white" v-if="activeTable">

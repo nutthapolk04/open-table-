@@ -4,15 +4,15 @@ const {
     ITEM_STATUS,
     ORDERED_BY,
     SERVICE_REQUEST_TYPES,
-    PAYMENT_KINDS,
     OrderingError,
     canTransition,
     sessionMenu,
     buildOrderLines,
-    computeBill,
-    makeBillNo,
-    round2,
+    itemsStatusAfterSend,
+    kitchenDoneStatus,
+    deriveOrderStatus,
 } = require('../services/ordering');
+const { verifySupervisor } = require('../services/staffAuth');
 const {
     sessionPayload,
     requireSession,
@@ -25,6 +25,7 @@ const { deviceIdFrom, requireApprovedDevice } = require('./deviceController');
 
 const ITEM_INCLUDE = {
     menu: true,
+    kitchen: true,
     order: { include: { session: { include: { table: { include: { zone: true } } } } } },
 };
 
@@ -34,15 +35,6 @@ function itemIdsFrom(body) {
         throw new OrderingError('INVALID_ITEM_IDS', 'orderItemIds must be a non-empty list of ids (max 200)');
     }
     return [...new Set(ids)];
-}
-
-function billOptions(src) {
-    const flag = (v) => !(v === false || v === 'false' || v === '0' || v === 0);
-    return {
-        includeServiceCharge: flag(src.includeServiceCharge ?? true),
-        includeVat: flag(src.includeVat ?? true),
-        discount: Number(src.discount) || 0,
-    };
 }
 
 // GET /sessions/:id/menu - what this table may order and how each item is charged.
@@ -86,7 +78,16 @@ exports.placeOrder = async (req, res) => {
         ]);
         const lines = buildOrderLines({ session, items, menus, tierMenuIds: ids, orderedBy });
         const now = new Date();
-        const status = sendToKitchen ? ITEM_STATUS.COOKING : ITEM_STATUS.PENDING;
+        const kitchenOf = new Map(menus.map((m) => [m.id, m.kitchenId || null]));
+        // Sent at once: same routing as send-kitchen (kitchen -> COOKING, no kitchen -> SERVED).
+        const itemData = (l) => {
+            if (!sendToKitchen) return { ...l, status: ITEM_STATUS.PENDING, sentToKitchenAt: null };
+            const kitchenId = kitchenOf.get(l.menuId) || null;
+            const st = itemsStatusAfterSend(kitchenId);
+            return { ...l, status: st, kitchenId, sentToKitchenAt: now, servedAt: st === ITEM_STATUS.SERVED ? now : null };
+        };
+        const created = lines.map(itemData);
+        const status = deriveOrderStatus(created);
 
         const order = await prisma.order.create({
             data: {
@@ -95,7 +96,7 @@ exports.placeOrder = async (req, res) => {
                 status,
                 remark: typeof remark === 'string' && remark.trim() ? remark.trim().slice(0, 300) : null,
                 items: {
-                    create: lines.map((l) => ({ ...l, status, sentToKitchenAt: sendToKitchen ? now : null })),
+                    create: created,
                 },
             },
             include: { items: { include: { menu: true } } },
@@ -112,7 +113,9 @@ exports.placeOrder = async (req, res) => {
 };
 
 // Moves items to a new status, refusing any item that cannot make that move.
-async function moveItems(req, res, target, extra = () => ({})) {
+// target: a status, or a function item -> status. extra(now, item, status, ctx) -> extra columns.
+async function moveItems(req, res, target, extra = () => ({}), opts = {}) {
+    const targetOf = typeof target === 'function' ? target : () => target;
     const prisma = req.app.get('prisma');
     const io = req.app.get('io');
     try {
@@ -122,28 +125,45 @@ async function moveItems(req, res, target, extra = () => ({})) {
         if (missing.length) throw new OrderingError('ITEM_NOT_FOUND', 'Some items were not found', 404, { orderItemIds: missing });
 
         // Retrying the same call is a no-op for items already in the target status.
-        const toMove = items.filter((i) => i.status !== target);
-        const blocked = toMove.filter((i) => !canTransition(i.status, target));
+        // opts.allowFrom limits the starting statuses; opts.skip lists statuses that are already past this step.
+        const planned = items.map((i) => {
+            if (opts.allowFrom && !opts.allowFrom.includes(i.status)) {
+                return { item: i, to: (opts.skip || []).includes(i.status) ? i.status : null };
+            }
+            return { item: i, to: targetOf(i) };
+        });
+        const toMoveP = planned.filter((p) => p.to && p.item.status !== p.to);
+        const blocked = planned.filter((p) => !p.to).concat(toMoveP.filter((p) => !canTransition(p.item.status, p.to)));
         if (blocked.length) {
-            throw new OrderingError('INVALID_TRANSITION', `Cannot change these items to ${target}`, 409, {
-                items: blocked.map((i) => ({ id: i.id, status: i.status })),
+            throw new OrderingError('INVALID_TRANSITION', 'Cannot change these items to the requested status', 409, {
+                items: blocked.map((p) => ({ id: p.item.id, status: p.item.status })),
             });
         }
+        const toMove = toMoveP.map((p) => p.item);
+        const ctx = opts.authorize ? await opts.authorize(prisma, toMove) : {};
 
         const now = new Date();
         if (toMove.length) {
             await prisma.$transaction(async (tx) => {
-                await tx.orderItem.updateMany({
-                    where: { id: { in: toMove.map((i) => i.id) } },
-                    data: { status: target, ...extra(now) },
-                });
+                for (const p of toMoveP) {
+                    // Guarded by the current status so two cashiers can't move the same item twice.
+                    const done = await tx.orderItem.updateMany({
+                        where: { id: p.item.id, status: p.item.status },
+                        data: { status: p.to, ...extra(now, p.item, p.to, ctx) },
+                    });
+                    if (done.count !== 1) {
+                        throw new OrderingError('ITEM_CHANGED', 'An item changed meanwhile, refresh and try again', 409, { id: p.item.id });
+                    }
+                }
                 await syncOrderStatuses(tx, toMove.map((i) => i.orderId));
             });
         }
+        const statuses = [...new Set(toMoveP.map((p) => p.to))];
 
         const sessionIds = [...new Set(items.map((i) => i.order.sessionId))];
         const event = {
-            status: target,
+            status: statuses.length === 1 ? statuses[0] : (typeof target === 'string' ? target : 'MIXED'),
+            statuses: Object.fromEntries(toMoveP.map((p) => [p.item.id, p.to])),
             orderItemIds: toMove.map((i) => i.id),
             orderIds: [...new Set(toMove.map((i) => i.orderId))],
             sessionIds,
@@ -159,8 +179,13 @@ async function moveItems(req, res, target, extra = () => ({})) {
     }
 }
 
-// PUT /orders/items/send-kitchen - cashier accepts the items and sends them to the kitchen.
-exports.sendKitchen = (req, res) => moveItems(req, res, ITEM_STATUS.COOKING, (now) => ({ sentToKitchenAt: now }));
+// PUT /orders/items/send-kitchen - cashier accepts the items. Items whose menu has a kitchen go to that
+// kitchen (COOKING, kitchen snapshotted on the item); items with no kitchen are handed over at once (SERVED).
+exports.sendKitchen = (req, res) => moveItems(req, res, (item) => itemsStatusAfterSend(item.menu && item.menu.kitchenId), (now, item, target) => (
+    target === ITEM_STATUS.COOKING
+        ? { sentToKitchenAt: now, kitchenId: item.menu.kitchenId, isKitchenPrinted: false }
+        : { sentToKitchenAt: now, servedAt: now }
+));
 
 // PUT /orders/items/sending - kitchen finished cooking, a waiter is taking it to the table.
 exports.markSending = (req, res) => moveItems(req, res, ITEM_STATUS.SENDING);
@@ -168,11 +193,27 @@ exports.markSending = (req, res) => moveItems(req, res, ITEM_STATUS.SENDING);
 // PUT /orders/items/served - item reached the table.
 exports.markServed = (req, res) => moveItems(req, res, ITEM_STATUS.SERVED, (now) => ({ servedAt: now }));
 
-// POST /orders/items/cancel - cashier rejects pending items, or voids items later on. Reason is required.
+// PUT /orders/items/kitchen-done - kitchen finished cooking. Each item follows its kitchen's serviceMode:
+// waiter -> SENDING (a server takes it out), direct -> SERVED (customer collects at the counter).
+exports.kitchenDone = (req, res) => moveItems(req, res, (item) => kitchenDoneStatus(item.kitchen), (now, item, target) => (
+    target === ITEM_STATUS.SERVED ? { servedAt: now } : {}
+), { allowFrom: [ITEM_STATUS.COOKING], skip: [ITEM_STATUS.SENDING, ITEM_STATUS.SERVED] });
+
+// POST /orders/items/cancel { orderItemIds, reason, supervisorCode? } - cashier rejects pending items freely;
+// voiding items already sent to the kitchen needs a supervisor code (UPOS Void flow). Reason is required.
 exports.cancelItems = (req, res) => {
     const reason = req.body && typeof req.body.reason === 'string' ? req.body.reason.trim().slice(0, 200) : '';
     if (!reason) return sendError(res, new OrderingError('REASON_REQUIRED', 'A cancel reason is required'));
-    return moveItems(req, res, ITEM_STATUS.CANCELLED, (now) => ({ cancelledAt: now, cancelReason: reason }));
+    return moveItems(req, res, ITEM_STATUS.CANCELLED, (now, item, target, ctx) => ({
+        cancelledAt: now,
+        cancelReason: reason,
+        cancelledBy: item.status === ITEM_STATUS.PENDING ? null : ctx.supervisor && ctx.supervisor.name,
+    }), {
+        authorize: async (prisma, toMove) => {
+            if (!toMove.some((i) => i.status !== ITEM_STATUS.PENDING)) return {};
+            return { supervisor: await verifySupervisor(prisma, req, req.body.supervisorCode) };
+        },
+    });
 };
 
 // GET /orders/pending - the cashier queue: orders from tables waiting to be sent to the kitchen.
@@ -188,94 +229,6 @@ exports.listPending = async (req, res) => {
             orderBy: { createdAt: 'asc' },
         });
         res.json(orders);
-    } catch (error) {
-        sendError(res, error);
-    }
-};
-
-// GET /kitchen/items - what the kitchen should be working on (sent by the cashier, not served yet).
-exports.listKitchenItems = async (req, res) => {
-    const prisma = req.app.get('prisma');
-    try {
-        const items = await prisma.orderItem.findMany({
-            where: { status: { in: [ITEM_STATUS.COOKING, ITEM_STATUS.SENDING] } },
-            include: ITEM_INCLUDE,
-            orderBy: { sentToKitchenAt: 'asc' },
-        });
-        res.json(items);
-    } catch (error) {
-        sendError(res, error);
-    }
-};
-
-// GET /sessions/:id/bill - bill preview for the cashier (and the table, read only).
-exports.getBill = async (req, res) => {
-    const prisma = req.app.get('prisma');
-    try {
-        const session = await requireSession(prisma, req.params.id);
-        res.json(computeBill({ session, orders: session.orders, options: billOptions(req.query) }));
-    } catch (error) {
-        sendError(res, error);
-    }
-};
-
-// POST /sessions/:id/checkout - settle the bill, close the session and free the table for cleaning.
-exports.checkout = async (req, res) => {
-    const prisma = req.app.get('prisma');
-    const io = req.app.get('io');
-    const body = req.body || {};
-    try {
-        if (!PAYMENT_KINDS.includes(body.kind)) {
-            throw new OrderingError('INVALID_PAYMENT_KIND', `kind must be one of ${PAYMENT_KINDS.join(', ')}`);
-        }
-        const session = await requireSession(prisma, req.params.id);
-        if (session.status !== 'ACTIVE') throw new OrderingError('SESSION_CLOSED', 'This table is already closed', 409);
-
-        const bill = computeBill({ session, orders: session.orders, options: billOptions(body) });
-        if (bill.pendingCount > 0 && body.force !== true) {
-            throw new OrderingError('PENDING_ITEMS', 'Send or cancel the pending items before checkout', 409, { pendingCount: bill.pendingCount });
-        }
-        let received = null;
-        let change = null;
-        if (body.kind === 'cash') {
-            received = round2(body.received ?? bill.total);
-            if (received < bill.total) {
-                throw new OrderingError('INSUFFICIENT_CASH', 'Cash received is less than the total', 400, { total: bill.total });
-            }
-            change = round2(received - bill.total);
-        }
-
-        const now = new Date();
-        const created = await prisma.$transaction(async (tx) => {
-            const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-            const todayCount = await tx.bill.count({ where: { createdAt: { gte: startOfDay } } });
-            const record = await tx.bill.create({
-                data: {
-                    billNo: makeBillNo(now, todayCount + 1),
-                    sessionId: session.id,
-                    kind: body.kind,
-                    buffetCharge: bill.buffetCharge,
-                    itemsSubtotal: bill.itemsSubtotal,
-                    serviceCharge: bill.serviceCharge,
-                    discount: bill.discount,
-                    vat: bill.vat,
-                    total: bill.total,
-                    received,
-                    change,
-                },
-            });
-            await tx.session.update({ where: { id: session.id }, data: { status: 'CLOSED', endTime: now } });
-            await tx.table.update({ where: { id: session.tableId }, data: { status: 'CLEANING' } });
-            await tx.serviceRequest.updateMany({
-                where: { sessionId: session.id, status: 'OPEN' },
-                data: { status: 'DONE', resolvedAt: now },
-            });
-            return record;
-        });
-
-        io.emit('bill:paid', { sessionId: session.id, tableId: session.tableId, billId: created.id });
-        await emitSessionUpdated(io, prisma, session.id);
-        res.status(201).json({ bill: created, breakdown: bill });
     } catch (error) {
         sendError(res, error);
     }

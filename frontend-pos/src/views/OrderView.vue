@@ -17,9 +17,11 @@ import {
   Timer,
   Utensils,
   ClipboardList,
+  ConciergeBell,
 } from "lucide-vue-next";
 import { usePosStore } from "../stores/pos";
 import type { CartItem, SessionMenu, SessionMenuItem, OrderItemRow } from "../stores/pos";
+import { isSupervisorError } from "../utils/api-error";
 import { remainingMsFor, formatDuration } from "../utils/session";
 import { useErrorText } from "../composables/useErrorText";
 import CancelReasonModal from "../components/CancelReasonModal.vue";
@@ -152,21 +154,27 @@ const cancelSubject = ref("");
 const cancelOpen = ref(false);
 const cancelError = ref<string | null>(null);
 
+const cancelNeedsCode = ref(false);
+
 const askCancel = (item: OrderItemRow) => {
   cancelIds.value = [item.id];
+  // rejecting a PENDING item needs a reason only; anything already sent needs a supervisor code
+  cancelNeedsCode.value = item.status !== "PENDING";
   cancelSubject.value = `${item.quantity}x ${item.menu.name}`;
   cancelError.value = null;
   cancelOpen.value = true;
 };
-const confirmCancel = async (reason: string) => {
+const confirmCancel = async (reason: string, supervisorCode?: string) => {
   busy.value = true;
   cancelError.value = null;
   try {
-    await store.cancelItems(cancelIds.value, reason);
+    await store.cancelItems(cancelIds.value, reason, supervisorCode);
     cancelOpen.value = false;
     notify(t("queue.cancelledOk", { n: cancelIds.value.length }), "success");
   } catch (e) {
     cancelError.value = errorText(e);
+    // the item moved on meanwhile (e.g. now in the kitchen): ask for the code next time
+    if (!cancelNeedsCode.value && isSupervisorError(e)) cancelNeedsCode.value = true;
   } finally {
     busy.value = false;
   }
@@ -183,6 +191,37 @@ const consolidatedTotal = computed(() => consolidated.value.reduce((s, l) => s +
 const orders = computed(() => activeTable.value?.rawOrders ?? []);
 const pendingCount = computed(() => activeTable.value?.pendingCount ?? 0);
 const pendingIds = (items: OrderItemRow[]) => items.filter((i) => i.status === "PENDING").map((i) => i.id);
+
+// ---- serve (COOKING / SENDING -> SERVED), picked from the order history
+const servable = (i: OrderItemRow) => i.status === "COOKING" || i.status === "SENDING";
+const selectedServe = ref<string[]>([]);
+const servableIds = computed(() => orders.value.flatMap((o) => o.items.filter(servable).map((i) => i.id)));
+// drop picks that were served / cancelled meanwhile (other screen, socket refresh)
+watch(servableIds, (ids) => {
+  selectedServe.value = selectedServe.value.filter((id) => ids.includes(id));
+});
+const toggleServe = (id: string) => {
+  selectedServe.value = selectedServe.value.includes(id) ? selectedServe.value.filter((x) => x !== id) : [...selectedServe.value, id];
+};
+const allServeSelected = computed(() => servableIds.value.length > 0 && selectedServe.value.length === servableIds.value.length);
+const toggleAllServe = () => {
+  selectedServe.value = allServeSelected.value ? [] : [...servableIds.value];
+};
+const serveSelected = async () => {
+  const ids = [...selectedServe.value];
+  if (!ids.length || busy.value) return;
+  busy.value = true;
+  try {
+    await store.markServed(ids);
+    selectedServe.value = [];
+    notify(t("order.servedOk", { n: ids.length }), "success");
+  } catch (e) {
+    notify(errorText(e));
+  } finally {
+    busy.value = false;
+  }
+};
+
 
 const formatTime = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 const backToTables = () => router.push("/tables");
@@ -238,7 +277,7 @@ const backToTables = () => router.push("/tables");
                 </div>
 
                 <div v-if="item.status === 'SOLD_OUT'" class="absolute inset-0 bg-slate-900/40 flex items-center justify-center">
-                  <div class="bg-red-600 text-white font-black text-xs px-5 py-2 rounded-full uppercase tracking-widest -rotate-12">Sold Out</div>
+                  <div class="bg-red-600 text-white font-black text-xs px-5 py-2 rounded-full uppercase tracking-widest -rotate-12">{{ t("order.soldOut") }}</div>
                 </div>
 
                 <div v-if="cartQty(item.id)" class="absolute top-4 right-4 bg-indigo-600 text-white w-7 h-7 rounded-lg flex items-center justify-center font-black text-xs shadow-lg border-2 border-white">{{ cartQty(item.id) }}</div>
@@ -256,7 +295,7 @@ const backToTables = () => router.push("/tables");
               <h3 class="text-xl font-bold text-slate-800">{{ t("posModule.table") }} {{ activeTable.number }}</h3>
               <p class="text-sm text-slate-500">{{ activeTable.zone }}</p>
             </div>
-            <span class="bg-indigo-100 text-indigo-800 text-xs font-bold px-2 py-1 rounded-md">{{ activeTable.pax || 0 }} Pax</span>
+            <span class="bg-indigo-100 text-indigo-800 text-xs font-bold px-2 py-1 rounded-md">{{ activeTable.pax || 0 }} {{ t("posModule.paxUnit") }}</span>
           </div>
           <div class="mt-3 flex flex-wrap items-center gap-2" data-test="session-mode">
             <span v-if="activeTable.mode === 'BUFFET'" class="inline-flex items-center gap-1.5 text-xs font-black px-2.5 py-1 rounded-lg bg-emerald-600 text-white">
@@ -291,6 +330,15 @@ const backToTables = () => router.push("/tables");
           <!-- timeline: item-level statuses -->
           <div v-if="viewMode === 'timeline'">
             <p v-if="orders.length === 0" class="text-center text-sm text-slate-400 py-4">{{ t("posModule.noItemsOrdered") }}</p>
+            <div v-if="servableIds.length > 0" class="mb-4 p-3 rounded-2xl bg-emerald-50 border border-emerald-100 flex items-center justify-between gap-2" data-test="serve-bar">
+              <label class="flex items-center gap-2 text-xs font-bold text-emerald-800 cursor-pointer">
+                <input type="checkbox" class="w-4 h-4 accent-emerald-600" :checked="allServeSelected" :aria-label="t('order.selectAllServable')" @change="toggleAllServe" />
+                {{ t("order.selectToServe") }}
+              </label>
+              <button type="button" :disabled="selectedServe.length === 0 || busy" class="text-xs font-black px-3 py-2 rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5" @click="serveSelected">
+                <ConciergeBell class="w-3.5 h-3.5" aria-hidden="true" />{{ t("order.serveN", { n: selectedServe.length }) }}
+              </button>
+            </div>
             <div class="space-y-5">
               <section v-for="order in orders" :key="order.id" class="border border-slate-100 rounded-2xl p-3">
                 <header class="flex justify-between items-center mb-2">
@@ -304,6 +352,7 @@ const backToTables = () => router.push("/tables");
                 </header>
                 <ul class="space-y-2">
                   <li v-for="item in order.items" :key="item.id" class="flex items-start gap-2">
+                    <input v-if="servable(item)" type="checkbox" class="mt-0.5 w-4 h-4 accent-emerald-600 shrink-0" :checked="selectedServe.includes(item.id)" :aria-label="t('order.selectItem', { name: item.menu.name })" @change="toggleServe(item.id)" />
                     <div class="flex-1 min-w-0" :class="item.status === 'CANCELLED' ? 'opacity-60' : ''">
                       <div class="flex items-center gap-2 flex-wrap">
                         <span class="text-xs font-bold text-slate-700">{{ item.quantity }}x</span>
@@ -317,7 +366,7 @@ const backToTables = () => router.push("/tables");
                     <button v-if="item.status === 'PENDING'" type="button" :disabled="busy" :aria-label="`${t('queue.sendKitchen')} ${item.menu.name}`" class="p-1.5 rounded-lg bg-indigo-50 text-indigo-600 hover:bg-indigo-100 disabled:opacity-50" @click="sendItems([item.id])">
                       <Send class="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
-                    <button v-if="item.status !== 'CANCELLED'" type="button" :disabled="busy" :aria-label="`${t('queue.reject')} ${item.menu.name}`" class="p-1.5 rounded-lg text-rose-400 hover:text-rose-600 hover:bg-rose-50 disabled:opacity-50" @click="askCancel(item)">
+                    <button v-if="item.status !== 'CANCELLED'" type="button" :disabled="busy" :aria-label="`${item.status === 'PENDING' ? t('queue.reject') : t('order.voidItem')} ${item.menu.name}`" class="p-1.5 rounded-lg text-rose-400 hover:text-rose-600 hover:bg-rose-50 disabled:opacity-50" @click="askCancel(item)">
                       <Trash2 class="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
                   </li>
@@ -362,7 +411,7 @@ const backToTables = () => router.push("/tables");
                   <span class="font-bold" :class="item.isBuffetItem ? 'text-emerald-600' : 'text-indigo-700'">{{ item.isBuffetItem ? t("queue.buffet") : `฿${item.price * item.qty}` }}</span>
                 </div>
                 <div class="flex items-center justify-between">
-                  <span class="text-xs text-indigo-400 font-medium">{{ item.isBuffetItem ? t("queue.buffet") : `฿${item.price} / unit` }}</span>
+                  <span class="text-xs text-indigo-400 font-medium">{{ item.isBuffetItem ? t("queue.buffet") : t("order.perUnit", { price: item.price }) }}</span>
                   <div class="flex items-center space-x-3 bg-white border border-indigo-100 rounded-md px-1 py-1">
                     <button type="button" :aria-label="t('order.decrease')" class="p-1 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded transition-colors" @click="updateCartQty(item, -1)"><Minus class="w-3 h-3" aria-hidden="true" /></button>
                     <span class="font-bold text-indigo-900 w-4 text-center text-sm" aria-live="polite">{{ item.qty }}</span>
@@ -387,7 +436,7 @@ const backToTables = () => router.push("/tables");
       </div>
     </div>
 
-    <CancelReasonModal v-model="cancelOpen" :subject="cancelSubject" :busy="busy" :error="cancelError" @confirm="confirmCancel" />
+    <CancelReasonModal v-model="cancelOpen" :subject="cancelSubject" :busy="busy" :error="cancelError" :needs-supervisor="cancelNeedsCode" @confirm="confirmCancel" />
   </div>
 </template>
 

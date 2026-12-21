@@ -6,15 +6,18 @@ import App from "./App.vue";
 import router from "./router";
 import en from "./locales/en";
 import th from "./locales/th";
+import billsKitchenEn from "./locales/bills-kitchen.en";
+import billsKitchenTh from "./locales/bills-kitchen.th";
 import { unlockAudioOnFirstGesture } from "./utils/beep";
 
 const i18n = createI18n({
   legacy: false,
   locale: "th",
   fallbackLocale: "en",
+  // bills-kitchen.*: bill list / void / kitchen admin screens (kept apart so they can be edited separately)
   messages: {
-    en,
-    th,
+    en: { ...en, ...billsKitchenEn },
+    th: { ...th, ...billsKitchenTh },
   },
 });
 

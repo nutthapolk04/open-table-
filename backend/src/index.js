@@ -194,4 +194,10 @@ async function autoSeed() {
 server.listen(PORT, async () => {
     console.log(`Server running on http://localhost:${PORT}`);
     await autoSeed();
+    try {
+        const defaults = await require('./services/setupDefaults').ensureDefaults(prisma);
+        if (defaults.kitchen || defaults.demoSupervisor) console.log('Defaults created:', JSON.stringify(defaults));
+    } catch (error) {
+        console.error('Defaults error:', error.message);
+    }
 });

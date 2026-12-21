@@ -13,14 +13,18 @@ import {
   TrendingUp,
   Bell,
   Check,
-  Info
+  Info,
+  ChefHat,
+  Receipt
 } from 'lucide-vue-next';
 import api from '../api';
 import { usePosStore } from '../stores/pos';
+import KitchenSettingsPanel from '../components/KitchenSettingsPanel.vue';
+import BillSettingsPanel from '../components/BillSettingsPanel.vue';
 
 const { t } = useI18n();
 const store = usePosStore();
-const activeTab = ref<'zones' | 'tiers' | 'menu'>('zones');
+const activeTab = ref<'zones' | 'tiers' | 'menu' | 'kitchens' | 'bill'>('zones');
 
 // Form States
 const showAddModal = ref(false);
@@ -144,6 +148,28 @@ const selectTab = (tab: any) => activeTab.value = tab;
           <span>Menu & Categories</span>
           <ChevronRight v-if="activeTab === 'menu'" class="ml-auto w-4 h-4" />
         </button>
+        <button
+          type="button"
+          @click="selectTab('kitchens')"
+          :aria-current="activeTab === 'kitchens' ? 'page' : undefined"
+          :class="activeTab === 'kitchens' ? 'bg-indigo-50 text-indigo-600' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'"
+          class="flex items-center space-x-3 px-4 py-3 rounded-xl transition-all font-bold text-sm tracking-wide"
+        >
+          <ChefHat class="w-5 h-5" aria-hidden="true" />
+          <span>{{ t('kitchenAdmin.settings.tabKitchens') }}</span>
+          <ChevronRight v-if="activeTab === 'kitchens'" class="ml-auto w-4 h-4" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          @click="selectTab('bill')"
+          :aria-current="activeTab === 'bill' ? 'page' : undefined"
+          :class="activeTab === 'bill' ? 'bg-indigo-50 text-indigo-600' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'"
+          class="flex items-center space-x-3 px-4 py-3 rounded-xl transition-all font-bold text-sm tracking-wide"
+        >
+          <Receipt class="w-5 h-5" aria-hidden="true" />
+          <span>{{ t('kitchenAdmin.settings.tabBill') }}</span>
+          <ChevronRight v-if="activeTab === 'bill'" class="ml-auto w-4 h-4" aria-hidden="true" />
+        </button>
       </aside>
 
       <!-- Main Config Area -->
@@ -247,6 +273,9 @@ const selectTab = (tab: any) => activeTab.value = tab;
         <div v-if="activeTab === 'menu'" class="space-y-12 animate-in fade-in slide-in-from-bottom-2 duration-300">
             <h2 class="text-4xl font-black text-slate-800 opacity-20 uppercase tracking-[0.2em] py-24 text-center">Menu Editor Under Construction</h2>
         </div>
+
+        <KitchenSettingsPanel v-if="activeTab === 'kitchens'" />
+        <BillSettingsPanel v-if="activeTab === 'bill'" />
       </main>
     </div>
 

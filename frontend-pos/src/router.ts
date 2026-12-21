@@ -28,6 +28,11 @@ const routes = [
     component: () => import("./views/KitchenView.vue"),
   },
   {
+    path: "/bills",
+    name: "bills",
+    component: () => import("./views/BillsView.vue"),
+  },
+  {
     path: "/settings",
     name: "settings",
     component: () => import("./views/SettingsView.vue"),

@@ -107,6 +107,7 @@ async function main() {
         data: { status: 'OCCUPIED' }
     });
 
+    await require('../src/services/setupDefaults').ensureDefaults(prisma);
     console.log('Seed data created successfully with demo session');
 }
 

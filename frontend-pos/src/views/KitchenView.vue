@@ -1,97 +1,127 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from "vue";
+import { ref, computed, watch, nextTick, onMounted, onUnmounted } from "vue";
 import { useI18n } from "vue-i18n";
-import {
-  ChefHat,
-  Timer,
-  CheckCircle2,
-  LayoutGrid,
-  History,
-  Truck,
-  UtensilsCrossed,
-  Info,
-} from "lucide-vue-next";
-import { usePosStore } from "../stores/pos";
-import type { KitchenItem, OrderItemRow } from "../stores/pos";
-import { minutesSince } from "../utils/session";
+import { ChefHat } from "lucide-vue-next";
+import { useKitchenStore } from "../stores/kitchen";
+import type { KitchenFilter, KitchenOrderGroup } from "../stores/kitchen";
 import { parseApiError } from "../utils/api-error";
-import ItemStatusChip from "../components/ItemStatusChip.vue";
+import KitchenOrderCard from "../components/KitchenOrderCard.vue";
+import KotSlip from "../components/KotSlip.vue";
 
-const store = usePosStore();
-const { t } = useI18n();
+const store = useKitchenStore();
+const { t, locale } = useI18n();
 
-const filter = ref<"active" | "history">("active");
+const filter = ref<KitchenFilter>("all");
 const now = ref(Date.now());
-let ticker: number | null = null;
 const busy = ref(false);
 const errorMsg = ref<string | null>(null);
+let ticker: number | null = null;
 
-onMounted(() => {
-  void store.refreshAll();
-  ticker = window.setInterval(() => (now.value = Date.now()), 30000);
-});
-onUnmounted(() => {
-  if (ticker) clearInterval(ticker);
-});
+const printing = ref<KitchenOrderGroup | null>(null);
+const printingReprint = ref(false);
 
-interface KitchenCard {
-  orderId: string;
-  tableNumber: string;
-  zone: string;
-  sentAt: string;
-  items: KitchenItem[];
-}
+const kitchenName = (k: { name: string; nameEn?: string | null }) =>
+  locale.value === "th" ? k.name : k.nameEn || k.name;
 
-// Only items the cashier sent (COOKING / SENDING), grouped per order, oldest first.
-const cards = computed<KitchenCard[]>(() => {
-  const map = new Map<string, KitchenCard>();
-  for (const item of store.kitchenItems) {
-    const table = item.order.session.table;
-    const sentAt = item.sentToKitchenAt ?? item.createdAt;
-    const card = map.get(item.orderId) ?? {
-      orderId: item.orderId,
-      tableNumber: table.number,
-      zone: table.zone?.name ?? "",
-      sentAt,
-      items: [],
-    };
-    card.items.push(item);
-    if (new Date(sentAt).getTime() < new Date(card.sentAt).getTime()) card.sentAt = sentAt;
-    map.set(item.orderId, card);
+const fallbackMode = computed(() => store.selectedKitchen?.serviceMode ?? "waiter");
+const slipKitchenName = computed(() =>
+  store.selectedKitchen ? `${store.selectedKitchen.code} ${kitchenName(store.selectedKitchen)}` : t("kitchenAdmin.allKitchens"),
+);
+
+const counts = computed(() => ({
+  all: store.groups.length,
+  unprinted: store.groups.filter((g) => g.anyUnprinted).length,
+  printed: store.groups.filter((g) => g.printed).length,
+}));
+const visible = computed(() =>
+  store.groups.filter((g) => (filter.value === "unprinted" ? g.anyUnprinted : filter.value === "printed" ? g.printed : true)),
+);
+
+const fail = (e: unknown, fallbackKey: string) => {
+  const info = parseApiError(e);
+  errorMsg.value = info.code === "NETWORK_ERROR" ? t("bills.errors.NETWORK_ERROR") : `${t(fallbackKey)}: ${info.message}`;
+};
+
+// ---- printing -------------------------------------------------------------
+const printGroup = async (g: KitchenOrderGroup, reprint: boolean) => {
+  printing.value = g;
+  printingReprint.value = reprint;
+  await nextTick();
+  try {
+    window.print(); // blocks until the print dialog is closed in most browsers
+  } catch (e) {
+    fail(e, "kitchenAdmin.printFailed");
+    printing.value = null;
+    return;
   }
-  const list = [...map.values()];
-  list.forEach((c) => c.items.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)));
-  return list.sort((a, b) => new Date(a.sentAt).getTime() - new Date(b.sentAt).getTime() || a.orderId.localeCompare(b.orderId));
-});
-
-// "Served" tab: served items still on an open table (kitchen history for the current service).
-const servedItems = computed(() => {
-  const rows: { item: OrderItemRow; tableNumber: string; zone: string }[] = [];
-  for (const table of store.tables) {
-    for (const order of table.rawOrders) {
-      for (const item of order.items) {
-        if (item.status === "SERVED") rows.push({ item, tableNumber: table.number, zone: table.zone });
-      }
+  printing.value = null;
+  if (!reprint) {
+    const ids = g.items.filter((i) => !i.isKitchenPrinted).map((i) => i.id);
+    try {
+      await store.markPrinted(ids);
+    } catch (e) {
+      fail(e, "kitchenAdmin.actionFailed");
     }
   }
-  return rows
-    .sort((a, b) => new Date(b.item.servedAt ?? b.item.createdAt).getTime() - new Date(a.item.servedAt ?? a.item.createdAt).getTime())
-    .slice(0, 50);
-});
-
-const severity = (iso: string) => {
-  const m = minutesSince(iso, now.value);
-  return m < 10 ? "low" : m < 20 ? "medium" : "high";
-};
-const cardClass = (card: KitchenCard) => {
-  const s = severity(card.sentAt);
-  return s === "high"
-    ? "bg-rose-50 border-rose-200"
-    : s === "medium"
-      ? "bg-orange-50/60 border-orange-200"
-      : "bg-white border-slate-200";
 };
 
+const onPrint = (g: KitchenOrderGroup) => {
+  if (busy.value) return;
+  busy.value = true;
+  errorMsg.value = null;
+  void printGroup(g, g.printed).finally(() => (busy.value = false));
+};
+
+// ---- auto print -----------------------------------------------------------
+// Orders already on screen when auto print is switched on (or the kitchen changes) are not printed.
+const autoSeen = new Set<string>();
+let needBaseline = true;
+let autoRunning = false;
+
+const runAuto = async () => {
+  if (autoRunning) return;
+  autoRunning = true;
+  try {
+    for (;;) {
+      const next = store.groups.find((g) => g.anyUnprinted && !autoSeen.has(g.orderId));
+      if (!next) break;
+      autoSeen.add(next.orderId);
+      await printGroup(next, false);
+    }
+  } finally {
+    autoRunning = false;
+  }
+};
+
+watch(
+  () => store.groups,
+  (groups) => {
+    if (needBaseline) {
+      groups.forEach((g) => autoSeen.add(g.orderId));
+      needBaseline = false;
+      return;
+    }
+    if (store.autoPrint) void runAuto();
+  },
+);
+watch(
+  () => store.autoPrint,
+  (on) => {
+    if (on) {
+      store.groups.forEach((g) => autoSeen.add(g.orderId));
+    }
+  },
+);
+
+const onKitchenChange = (e: Event) => {
+  const v = (e.target as HTMLSelectElement).value;
+  autoSeen.clear();
+  needBaseline = true;
+  store.setSelectedKitchen(v);
+};
+const onAutoToggle = (e: Event) => store.setAutoPrint((e.target as HTMLInputElement).checked);
+
+// ---- status actions ---------------------------------------------------------
 const run = async (fn: () => Promise<void>) => {
   if (busy.value) return;
   busy.value = true;
@@ -99,169 +129,116 @@ const run = async (fn: () => Promise<void>) => {
   try {
     await fn();
   } catch (e) {
-    errorMsg.value = parseApiError(e).message;
+    fail(e, "kitchenAdmin.actionFailed");
   } finally {
     busy.value = false;
   }
 };
+const onDone = (ids: string[]) => void run(() => store.kitchenDone(ids));
+const onServed = (ids: string[]) => void run(() => store.markServed(ids));
 
-const sending = (items: KitchenItem[]) => {
-  const ids = items.filter((i) => i.status === "COOKING").map((i) => i.id);
-  if (ids.length) void run(() => store.markSending(ids));
-};
-const served = (items: KitchenItem[]) => {
-  const ids = items.map((i) => i.id);
-  if (ids.length) void run(() => store.markServed(ids));
-};
+onMounted(async () => {
+  ticker = window.setInterval(() => (now.value = Date.now()), 30000);
+  store.connectSocket();
+  try {
+    await store.fetchKitchens();
+  } catch (e) {
+    fail(e, "kitchenAdmin.loadFailed");
+  }
+  await store.fetchItems();
+});
+onUnmounted(() => {
+  if (ticker) clearInterval(ticker);
+  store.disconnectSocket();
+});
+
+const tabs: { key: KitchenFilter; label: string }[] = [
+  { key: "all", label: "kitchenAdmin.tabs.all" },
+  { key: "unprinted", label: "kitchenAdmin.tabs.unprinted" },
+  { key: "printed", label: "kitchenAdmin.tabs.printed" },
+];
 </script>
 
 <template>
   <div class="min-h-screen bg-[#F8FAFC] text-slate-900 font-sans">
-    <header class="h-24 border-b border-slate-200 bg-white/70 backdrop-blur-3xl flex items-center justify-between px-10 sticky top-0 z-50">
-      <div class="flex items-center space-x-6">
-        <div class="relative">
-          <div class="w-14 h-14 rounded-2xl bg-gradient-to-br from-indigo-600 to-violet-700 flex items-center justify-center shadow-xl shadow-indigo-200 rotate-3">
-            <ChefHat class="w-7 h-7 text-white" aria-hidden="true" />
-          </div>
-          <div v-if="cards.length > 0" class="absolute -top-1 -right-1 min-w-6 h-6 px-1 bg-rose-500 rounded-full border-2 border-white flex items-center justify-center text-[10px] font-black text-white shadow-lg">{{ cards.length }}</div>
+    <header class="border-b border-slate-200 bg-white/80 backdrop-blur px-6 py-4 flex flex-wrap items-center gap-x-6 gap-y-3 sticky top-0 z-40">
+      <div class="flex items-center gap-4">
+        <div class="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-600 to-violet-700 flex items-center justify-center shadow-lg shadow-indigo-200">
+          <ChefHat class="w-6 h-6 text-white" aria-hidden="true" />
         </div>
         <div>
-          <h1 class="text-2xl font-[950] tracking-tight text-slate-800 italic uppercase">{{ t("kitchenModule.kds") }} <span class="text-indigo-600">KDS</span></h1>
-          <div class="flex items-center text-[10px] font-black tracking-[0.2em] uppercase mt-0.5" :class="store.socketConnected ? 'text-slate-400' : 'text-rose-500'">
-            <span class="w-2 h-2 rounded-full mr-2" :class="store.socketConnected ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'"></span>
-            {{ store.socketConnected ? t("kitchenModule.online") : t("queue.offline") }}
-          </div>
+          <h1 class="text-xl font-black tracking-tight text-slate-800">{{ t("kitchenAdmin.title") }}</h1>
+          <p class="flex items-center text-[11px] font-bold mt-0.5" :class="store.socketConnected ? 'text-slate-500' : 'text-rose-600'">
+            <span class="w-2 h-2 rounded-full mr-1.5" :class="store.socketConnected ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'"></span>
+            {{ store.socketConnected ? t("kitchenAdmin.live") : t("kitchenAdmin.offline") }}
+          </p>
         </div>
       </div>
 
-      <div class="flex bg-slate-100 p-1.5 rounded-[24px] border border-slate-200/50 shadow-inner" role="tablist">
-        <button
-          type="button"
-          role="tab"
-          :aria-selected="filter === 'active'"
-          class="px-8 py-3 rounded-2xl font-[900] text-xs uppercase tracking-widest transition-all flex items-center"
-          :class="filter === 'active' ? 'bg-white text-indigo-600 shadow-xl shadow-slate-200' : 'text-slate-500 hover:text-slate-800'"
-          @click="filter = 'active'"
+      <div class="flex items-center gap-2">
+        <label for="kitchen-select" class="text-sm font-bold text-slate-600">{{ t("kitchenAdmin.kitchen") }}</label>
+        <select
+          id="kitchen-select"
+          :value="store.selectedKitchenId"
+          class="bg-white border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+          @change="onKitchenChange"
         >
-          <LayoutGrid class="w-4 h-4 mr-2" aria-hidden="true" />
-          {{ t("kitchenModule.activeOrders") }} ({{ cards.length }})
-        </button>
+          <option value="all">{{ t("kitchenAdmin.allKitchens") }}</option>
+          <option v-for="k in store.kitchens" :key="k.id" :value="k.id">
+            {{ k.code }} {{ kitchenName(k) }}{{ k.status === "inactive" ? ` (${t("kitchenAdmin.settings.inactive")})` : "" }}
+          </option>
+        </select>
+      </div>
+
+      <div class="flex bg-slate-100 p-1 rounded-2xl border border-slate-200" role="group" :aria-label="t('kitchenAdmin.title')">
         <button
+          v-for="tab in tabs"
+          :key="tab.key"
           type="button"
-          role="tab"
-          :aria-selected="filter === 'history'"
-          class="px-8 py-3 rounded-2xl font-[900] text-xs uppercase tracking-widest transition-all flex items-center ml-1"
-          :class="filter === 'history' ? 'bg-white text-slate-800 shadow-xl shadow-slate-200 border border-slate-200/50' : 'text-slate-500 hover:text-slate-800'"
-          @click="filter = 'history'"
+          :aria-pressed="filter === tab.key"
+          class="px-4 py-2 rounded-xl text-sm font-black transition-all"
+          :class="filter === tab.key ? 'bg-white text-indigo-600 shadow' : 'text-slate-500 hover:text-slate-800'"
+          @click="filter = tab.key"
         >
-          <History class="w-4 h-4 mr-2" aria-hidden="true" />
-          {{ t("kitchenModule.status.served") }}
+          {{ t(tab.label) }} ({{ counts[tab.key] }})
         </button>
       </div>
 
-      <div class="hidden xl:flex flex-col items-end">
-        <span class="text-slate-400 text-[10px] font-black uppercase tracking-widest leading-none">{{ t("kitchenModule.serverTime") }}</span>
-        <span class="text-slate-800 font-mono text-xl font-black mt-1">{{ new Date(now).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" }) }}</span>
+      <div class="ml-auto max-w-md">
+        <label class="flex items-center gap-2 text-sm font-bold text-slate-700 cursor-pointer">
+          <input type="checkbox" class="w-4 h-4 accent-indigo-600" :checked="store.autoPrint" aria-describedby="auto-print-hint" @change="onAutoToggle" />
+          {{ t("kitchenAdmin.autoPrint") }}
+        </label>
+        <p id="auto-print-hint" class="text-[11px] text-slate-500 leading-snug mt-0.5">
+          {{ t("kitchenAdmin.autoPrintHint") }} {{ t("kitchenAdmin.autoPrintSkipNote") }}
+        </p>
       </div>
     </header>
 
-    <main class="p-10">
-      <p v-if="errorMsg" role="alert" class="mb-6 px-4 py-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-sm font-bold">{{ errorMsg }}</p>
+    <main class="p-6">
+      <p v-if="errorMsg" role="alert" class="mb-4 px-4 py-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-sm font-bold">{{ errorMsg }}</p>
+      <p v-if="store.loadError" role="alert" class="mb-4 px-4 py-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-sm font-bold">{{ t("kitchenAdmin.loadFailed") }}</p>
 
-      <div v-if="filter === 'active'">
-        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-8" aria-live="polite">
-          <article
-            v-for="card in cards"
-            :key="card.orderId"
-            :aria-label="`${t('posModule.table')} ${card.tableNumber}`"
-            class="rounded-[32px] overflow-hidden flex flex-col border-2 shadow-xl"
-            :class="cardClass(card)"
-          >
-            <div class="p-6 pb-4 border-b border-black/[0.04]">
-              <div class="flex justify-between items-center mb-3">
-                <span class="px-2.5 py-1 rounded-lg bg-black/5 text-black/60 text-[10px] font-[900] uppercase tracking-[0.15em]">{{ card.zone }}</span>
-                <span class="flex items-center text-sm font-black font-mono px-3 py-1.5 rounded-2xl bg-white/70 border border-black/[0.05]" :class="severity(card.sentAt) === 'high' ? 'text-rose-600' : severity(card.sentAt) === 'medium' ? 'text-orange-500' : 'text-slate-500'">
-                  <Timer class="w-4 h-4 mr-2" aria-hidden="true" />{{ minutesSince(card.sentAt, now) }}m
-                </span>
-              </div>
-              <h2 class="text-5xl font-[1000] text-slate-900 italic tracking-tighter leading-none"><span class="text-indigo-600">T</span>{{ card.tableNumber }}</h2>
-            </div>
-
-            <ul class="flex-1 p-4 space-y-3 overflow-y-auto max-h-[380px]">
-              <li v-for="item in card.items" :key="item.id" class="bg-white/70 rounded-2xl p-3 border border-white shadow-sm">
-                <div class="flex items-start gap-3">
-                  <span class="w-10 h-10 shrink-0 rounded-xl bg-indigo-600 text-white flex items-center justify-center text-lg font-[1000]">{{ item.quantity }}</span>
-                  <div class="flex-1 min-w-0">
-                    <p class="text-lg font-[900] leading-tight text-slate-800">{{ item.menu.name }}</p>
-                    <ItemStatusChip :status="item.status" class="mt-1" />
-                    <p v-if="item.note" class="mt-2 text-rose-700 bg-rose-100/60 border border-rose-200 px-2 py-1 rounded-lg text-[11px] font-black flex items-center">
-                      <Info class="w-3.5 h-3.5 mr-1.5 shrink-0" aria-hidden="true" />{{ item.note }}
-                    </p>
-                  </div>
-                </div>
-                <div class="grid grid-cols-2 gap-2 mt-3">
-                  <button
-                    type="button"
-                    :disabled="busy || item.status !== 'COOKING'"
-                    class="py-2.5 rounded-xl text-xs font-black bg-sky-600 text-white hover:bg-sky-700 disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center gap-1.5"
-                    @click="sending([item])"
-                  >
-                    <Truck class="w-4 h-4" aria-hidden="true" />{{ t("kitchenModule.status.sending") }}
-                  </button>
-                  <button
-                    type="button"
-                    :disabled="busy"
-                    class="py-2.5 rounded-xl text-xs font-black bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50 flex items-center justify-center gap-1.5"
-                    @click="served([item])"
-                  >
-                    <UtensilsCrossed class="w-4 h-4" aria-hidden="true" />{{ t("kitchenModule.status.doneServed") }}
-                  </button>
-                </div>
-              </li>
-            </ul>
-
-            <div v-if="card.items.length > 1" class="p-4 pt-0 grid grid-cols-2 gap-2">
-              <button type="button" :disabled="busy || !card.items.some((i) => i.status === 'COOKING')" class="py-3 rounded-2xl text-[11px] font-black uppercase tracking-wider bg-sky-100 text-sky-800 hover:bg-sky-200 disabled:opacity-40" @click="sending(card.items)">
-                {{ t("kitchenModule.sendingAll") }}
-              </button>
-              <button type="button" :disabled="busy" class="py-3 rounded-2xl text-[11px] font-black uppercase tracking-wider bg-emerald-100 text-emerald-800 hover:bg-emerald-200 disabled:opacity-40" @click="served(card.items)">
-                {{ t("kitchenModule.servedAll") }}
-              </button>
-            </div>
-          </article>
-        </div>
-
-        <div v-if="cards.length === 0" class="py-40 flex flex-col items-center justify-center text-slate-400 bg-white/50 rounded-[60px] border-[6px] border-dashed border-slate-200/50 mt-10">
-          <ChefHat class="w-20 h-20 text-indigo-600 mb-6" aria-hidden="true" />
-          <h2 class="text-3xl font-[1000] uppercase tracking-[0.3em] text-slate-300 italic">{{ t("kitchenModule.emptyTitle") }}</h2>
-          <p class="text-sm mt-4 font-bold opacity-70">{{ t("kitchenModule.emptySubtitle") }}</p>
-        </div>
+      <div v-if="visible.length" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-6" aria-live="polite">
+        <KitchenOrderCard
+          v-for="g in visible"
+          :key="g.orderId"
+          :group="g"
+          :now="now"
+          :busy="busy"
+          :fallback-mode="fallbackMode"
+          @print="onPrint"
+          @done="onDone"
+          @served="onServed"
+        />
       </div>
-
-      <div v-else class="bg-white border-2 border-slate-200/60 rounded-[40px] overflow-hidden shadow-xl">
-        <table class="w-full text-left">
-          <thead>
-            <tr class="text-[11px] font-black text-slate-400 uppercase tracking-[0.2em]">
-              <th class="px-8 py-5">{{ t("kitchenModule.tableHeaders.table") }}</th>
-              <th class="px-8 py-5">{{ t("kitchenModule.tableHeaders.items") }}</th>
-              <th class="px-8 py-5 text-right">{{ t("kitchenModule.tableHeaders.servedAt") }}</th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-slate-100">
-            <tr v-for="row in servedItems" :key="row.item.id">
-              <td class="px-8 py-4 font-black text-slate-800">T-{{ row.tableNumber }} <span class="text-[10px] text-slate-400 ml-2">{{ row.zone }}</span></td>
-              <td class="px-8 py-4 text-sm font-bold text-slate-700"><span class="text-indigo-600 mr-2">{{ row.item.quantity }}x</span>{{ row.item.menu.name }}</td>
-              <td class="px-8 py-4 text-right font-mono text-xs text-slate-600">
-                <CheckCircle2 class="w-4 h-4 inline mr-1 text-emerald-500" aria-hidden="true" />
-                {{ new Date(row.item.servedAt ?? row.item.createdAt).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" }) }}
-              </td>
-            </tr>
-            <tr v-if="servedItems.length === 0">
-              <td colspan="3" class="px-8 py-12 text-center text-slate-400 text-sm">{{ t("kitchenModule.noServed") }}</td>
-            </tr>
-          </tbody>
-        </table>
+      <div v-else class="py-32 flex flex-col items-center justify-center text-slate-400 bg-white/60 rounded-3xl border-4 border-dashed border-slate-200">
+        <ChefHat class="w-16 h-16 text-indigo-500 mb-4" aria-hidden="true" />
+        <h2 class="text-2xl font-black text-slate-400">{{ t("kitchenAdmin.empty") }}</h2>
+        <p class="text-sm mt-2 font-semibold">{{ t("kitchenAdmin.emptyHint") }}</p>
       </div>
     </main>
+
+    <KotSlip v-if="printing" :group="printing" :kitchen-name="slipKitchenName" :reprint="printingReprint" />
   </div>
 </template>

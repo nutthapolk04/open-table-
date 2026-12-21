@@ -5,6 +5,7 @@
 require('dotenv').config();
 const { PrismaClient } = require('@prisma/client');
 const { priceMenu, round2, deriveOrderStatus } = require('../src/services/ordering');
+const { ensureDefaults } = require('../src/services/setupDefaults');
 
 const LEGACY_ORDER_STATUSES = ['COOKING', 'SERVED', 'CANCELLED'];
 
@@ -55,6 +56,7 @@ async function main() {
                 WHERE image LIKE 'http://localhost:3000/%'`;
             console.log(`Rewrote ${fixed} menu image URLs to ${backendUrl}`);
         }
+        console.log('Defaults:', JSON.stringify(await ensureDefaults(prisma)));
     } finally {
         await prisma.$disconnect();
     }

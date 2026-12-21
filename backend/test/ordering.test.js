@@ -83,6 +83,8 @@ describe('item status', () => {
     });
 });
 
+const NO_CHARGES = { serviceChargeEnabled: false, vatEnabled: false };
+
 describe('computeBill', () => {
     const item = (menu, quantity, status, unitPrice, isBuffetItem) => ({
         menuId: menu.id, menu, quantity, status, unitPrice, isBuffetItem, price: unitPrice * quantity,
@@ -98,31 +100,94 @@ describe('computeBill', () => {
     }];
 
     it('buffet: guests x tier price + paid extras; cancelled and pending items are not billed', () => {
-        const bill = o.computeBill({ session: buffet, orders, options: { includeServiceCharge: false, includeVat: false } });
+        const bill = o.computeBill({ session: buffet, orders, options: { settings: NO_CHARGES } });
         assert.equal(bill.buffetCharge, 598);
         assert.equal(bill.itemsSubtotal, 105);
         assert.equal(bill.total, 703);
         assert.equal(bill.pendingCount, 5);
         assert.deepEqual(bill.items.map((l) => [l.name, l.quantity, l.total]), [['Pork', 4, 0], ['Coke', 3, 105]]);
     });
-    it('adds service charge, then discount, then VAT on top (same order as the POS)', () => {
+    it('UPOS order: discount first, service charge on the discounted amount, then VAT on both', () => {
         const bill = o.computeBill({ session: buffet, orders, options: { discount: 20 } });
         assert.equal(bill.subtotal, 703);
-        assert.equal(bill.serviceCharge, 70.3);
         assert.equal(bill.discount, 20);
-        assert.equal(bill.vat, 52.73); // (703 + 70.3 - 20) * 0.07 = 52.731
-        assert.equal(bill.total, 806.03);
+        assert.equal(bill.serviceCharge, 68.3); // (703 - 20) * 10%
+        assert.equal(bill.vat, 52.59); // (683 + 68.3) * 7% = 52.591
+        assert.equal(bill.total, 803.89);
+        assert.equal(bill.serviceChargeRate, 10);
+        assert.equal(bill.vatRate, 7);
+    });
+    it('discount as a percent, rates from branch settings', () => {
+        const bill = o.computeBill({ session: alacarte, orders: [{ items: [item(wagyu, 2, 'SERVED', 450, false)] }], options: { discountRate: 10, settings: { serviceChargeEnabled: false, vatRate: 7 } } });
+        assert.equal(bill.discount, 90);
+        assert.equal(bill.discountRate, 10);
+        assert.equal(bill.serviceCharge, 0);
+        assert.equal(bill.vat, 56.7);
+        assert.equal(bill.total, 866.7);
+    });
+    it('combined bill adds up every table: buffet per table, lines merged, charges once on the total', () => {
+        const other = { ...alacarte, id: 's2', table: { number: 'B2' } };
+        const bill = o.computeGroupBill([
+            { session: { ...buffet, table: { number: 'A1' } }, orders },
+            { session: other, orders: [{ items: [item(coke, 2, 'SERVED', 35, false), item(wagyu, 1, 'PENDING', 450, false)] }] },
+        ], { settings: NO_CHARGES });
+        assert.equal(bill.buffetCharge, 598);
+        assert.equal(bill.itemsSubtotal, 175);
+        assert.equal(bill.total, 773);
+        assert.equal(bill.pendingCount, 6);
+        assert.deepEqual(bill.tables.map((t) => t.number), ['A1', 'B2']);
+        assert.equal(bill.items.find((l) => l.name === 'Coke').quantity, 5);
     });
     it('a la carte has no buffet charge', () => {
-        const bill = o.computeBill({ session: alacarte, orders: [{ items: [item(wagyu, 2, 'SERVED', 450, false)] }], options: { includeServiceCharge: false, includeVat: false } });
+        const bill = o.computeBill({ session: alacarte, orders: [{ items: [item(wagyu, 2, 'SERVED', 450, false)] }], options: { settings: NO_CHARGES } });
         assert.equal(bill.buffetCharge, 0);
         assert.equal(bill.total, 900);
         assert.equal(bill.tier, null);
     });
     it('caps the discount at the amount due', () => {
-        const bill = o.computeBill({ session: alacarte, orders: [{ items: [item(coke, 1, 'SERVED', 35, false)] }], options: { discount: 999, includeServiceCharge: false, includeVat: false } });
+        const bill = o.computeBill({ session: alacarte, orders: [{ items: [item(coke, 1, 'SERVED', 35, false)] }], options: { discount: 999, settings: NO_CHARGES } });
         assert.equal(bill.discount, 35);
         assert.equal(bill.total, 0);
+    });
+});
+
+describe('kitchen routing', () => {
+    it('items with a kitchen are cooked, items without one are handed over at once', () => {
+        assert.equal(o.itemsStatusAfterSend('k1'), 'COOKING');
+        assert.equal(o.itemsStatusAfterSend(null), 'SERVED');
+    });
+    it('kitchen done follows the service mode', () => {
+        assert.equal(o.kitchenDoneStatus({ serviceMode: 'waiter' }), 'SENDING');
+        assert.equal(o.kitchenDoneStatus({ serviceMode: 'direct' }), 'SERVED');
+        assert.equal(o.kitchenDoneStatus(null), 'SENDING');
+    });
+    it('kitchen codes run KIT-0001, KIT-0002, ...', () => {
+        assert.equal(o.nextKitchenCode([]), 'KIT-0001');
+        assert.equal(o.nextKitchenCode(['KIT-0001', 'KIT-0009']), 'KIT-0010');
+    });
+});
+
+describe('staff codes', () => {
+    it('accepts 4-12 letters or digits and hashes them', () => {
+        assert.ok(o.isValidStaffCode('2580'));
+        assert.ok(!o.isValidStaffCode('12'));
+        assert.ok(!o.isValidStaffCode('12 34'));
+        assert.notEqual(o.hashStaffCode('2580'), '2580');
+        assert.equal(o.hashStaffCode('2580'), o.hashStaffCode('2580'));
+    });
+    it('payment kinds match UPOS', () => {
+        assert.deepEqual([...o.PAYMENT_KINDS], ['qr', 'cash', 'wallet', 'edc']);
+    });
+});
+
+describe('demo supervisor', () => {
+    const { demoSupervisorAllowed } = require('../src/services/setupDefaults');
+    it('is created locally and on preview, never on production unless a code is given', () => {
+        assert.equal(demoSupervisorAllowed({}), true);
+        assert.equal(demoSupervisorAllowed({ RAILWAY_ENVIRONMENT_NAME: 'preview' }), true);
+        assert.equal(demoSupervisorAllowed({ RAILWAY_ENVIRONMENT_NAME: 'production' }), false);
+        assert.equal(demoSupervisorAllowed({ NODE_ENV: 'production' }), false);
+        assert.equal(demoSupervisorAllowed({ NODE_ENV: 'production', DEMO_SUPERVISOR_CODE: '1111' }), true);
     });
 });
 

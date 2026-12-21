@@ -2,7 +2,7 @@
 import { onMounted } from "vue";
 import { useRoute } from "vue-router";
 import { useI18n } from "vue-i18n";
-import { Monitor, LogOut, Globe, ChefHat, ClipboardList } from "lucide-vue-next";
+import { Monitor, LogOut, Globe, ChefHat, ClipboardList, Receipt } from "lucide-vue-next";
 import { usePosStore } from "./stores/pos";
 
 const route = useRoute();
@@ -61,6 +61,11 @@ const toggleLanguage = () => {
         <router-link to="/kitchen" class="w-14 h-14 rounded-2xl flex items-center justify-center transition-all group relative" :class="route.path === '/kitchen' ? 'bg-indigo-600 text-white shadow-lg' : 'text-slate-500 hover:bg-slate-800 hover:text-slate-300'">
           <ChefHat class="w-6 h-6" />
           <div class="absolute left-full ml-4 px-3 py-1.5 bg-slate-900 text-white text-[10px] font-bold rounded-lg opacity-0 group-hover:opacity-100 pointer-events-none transition-opacity whitespace-nowrap z-50 shadow-xl border border-slate-700">KITCHEN KDS</div>
+        </router-link>
+
+        <router-link to="/bills" :aria-label="t('bills.title')" class="w-14 h-14 rounded-2xl flex items-center justify-center transition-all group relative" :class="route.path === '/bills' ? 'bg-indigo-600 text-white shadow-lg' : 'text-slate-500 hover:bg-slate-800 hover:text-slate-300'">
+          <Receipt class="w-6 h-6" />
+          <div class="absolute left-full ml-4 px-3 py-1.5 bg-slate-900 text-white text-[10px] font-bold rounded-lg opacity-0 group-hover:opacity-100 pointer-events-none transition-opacity whitespace-nowrap z-50 shadow-xl border border-slate-700">{{ t('bills.title') }}</div>
         </router-link>
 
         <router-link to="/settings" class="w-14 h-14 rounded-2xl flex items-center justify-center transition-all group relative" :class="route.path.startsWith('/settings') ? 'bg-indigo-600 text-white shadow-lg' : 'text-slate-500 hover:bg-slate-800 hover:text-slate-300'">

@@ -9,11 +9,13 @@ const props = defineProps<{
   subject: string;
   busy?: boolean;
   error?: string | null;
+  /** some selected item already left PENDING: the API wants a supervisor code */
+  needsSupervisor?: boolean;
 }>();
 
 const emit = defineEmits<{
   (e: "update:modelValue", value: boolean): void;
-  (e: "confirm", reason: string): void;
+  (e: "confirm", reason: string, supervisorCode?: string): void;
 }>();
 
 const { t } = useI18n();
@@ -30,17 +32,55 @@ const selected = ref<string>(PRESETS[0].value);
 const custom = ref("");
 const customInput = ref<HTMLTextAreaElement | null>(null);
 const dialog = ref<HTMLElement | null>(null);
+const supervisorCode = ref("");
+const codeInput = ref<HTMLInputElement | null>(null);
+let opener: HTMLElement | null = null;
 
 watch(
   () => props.modelValue,
   async (open) => {
-    if (!open) return;
+    if (!open) {
+      supervisorCode.value = "";
+      opener?.focus?.();
+      opener = null;
+      return;
+    }
+    opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     selected.value = PRESETS[0].value;
     custom.value = "";
+    supervisorCode.value = "";
     await nextTick();
     dialog.value?.focus();
   },
 );
+
+// A wrong / missing code: clear it and put the cursor back in the field.
+watch(
+  () => props.error,
+  async (err) => {
+    if (!err || !props.needsSupervisor) return;
+    supervisorCode.value = "";
+    await nextTick();
+    codeInput.value?.focus();
+  },
+);
+
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const trap = (e: KeyboardEvent) => {
+  if (e.key !== "Tab" || !dialog.value) return;
+  const nodes = Array.from(dialog.value.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((n) => n.offsetParent !== null);
+  if (nodes.length === 0) return;
+  const first = nodes[0];
+  const last = nodes[nodes.length - 1];
+  const active = document.activeElement;
+  if (e.shiftKey && (active === first || active === dialog.value)) {
+    e.preventDefault();
+    last.focus();
+  } else if (!e.shiftKey && active === last) {
+    e.preventDefault();
+    first.focus();
+  }
+};
 
 watch(selected, async (v) => {
   if (v === OTHER) {
@@ -54,17 +94,19 @@ const reason = computed(() => {
   return custom.value.trim();
 });
 
-const canConfirm = computed(() => reason.value.length > 0 && !props.busy);
+const codeOk = computed(() => !props.needsSupervisor || supervisorCode.value.trim().length > 0);
+const canConfirm = computed(() => reason.value.length > 0 && codeOk.value && !props.busy);
 
 const close = () => emit("update:modelValue", false);
 const confirm = () => {
-  if (canConfirm.value) emit("confirm", reason.value.slice(0, 200));
+  if (!canConfirm.value) return;
+  emit("confirm", reason.value.slice(0, 200), props.needsSupervisor ? supervisorCode.value.trim() : undefined);
 };
 </script>
 
 <template>
   <Teleport to="body">
-    <div v-if="modelValue" class="fixed inset-0 z-[120] flex items-center justify-center p-4" @keydown.esc="close">
+    <div v-if="modelValue" class="fixed inset-0 z-[120] flex items-center justify-center p-4" @keydown.esc="close" @keydown="trap">
       <div class="absolute inset-0 bg-slate-900/60 backdrop-blur-sm" @click="close"></div>
       <div
         ref="dialog"
@@ -112,6 +154,22 @@ const confirm = () => {
             class="w-full mt-1 px-4 py-3 rounded-xl border border-slate-200 text-sm outline-none focus:ring-2 focus:ring-rose-300"
           ></textarea>
         </fieldset>
+        <div v-if="needsSupervisor" class="mt-5">
+          <label for="supervisor-code" class="block text-[11px] font-black text-slate-400 uppercase tracking-widest mb-1">{{ t("supervisor.label") }}</label>
+          <input
+            id="supervisor-code"
+            ref="codeInput"
+            v-model="supervisorCode"
+            type="password"
+            inputmode="numeric"
+            autocomplete="off"
+            maxlength="12"
+            aria-describedby="supervisor-hint"
+            class="w-full px-4 py-3 rounded-xl border border-slate-200 text-lg font-mono tracking-[0.4em] outline-none focus:ring-2 focus:ring-rose-300"
+            @keydown.enter.prevent="confirm"
+          />
+          <p id="supervisor-hint" class="text-xs text-slate-500 mt-1">{{ t("supervisor.hint") }}</p>
+        </div>
         <p v-if="selected === OTHER && !custom.trim()" class="text-xs text-rose-600 font-bold mt-2" role="alert">{{ t("queue.reasonRequired") }}</p>
         <p v-if="error" class="text-xs text-rose-600 font-bold mt-3" role="alert">{{ error }}</p>
 

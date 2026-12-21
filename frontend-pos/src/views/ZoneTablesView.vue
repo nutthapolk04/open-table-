@@ -2,7 +2,7 @@
 import { ref, computed, watch, onMounted } from "vue";
 import { useRouter, useRoute } from "vue-router";
 import { useI18n } from "vue-i18n";
-import { Monitor, UserPlus, ArrowLeft } from "lucide-vue-next";
+import { Monitor, UserPlus, ArrowLeft, Link2 } from "lucide-vue-next";
 import { usePosStore } from "../stores/pos";
 
 const router = useRouter();
@@ -36,6 +36,13 @@ const getStatusLabel = (status: string) => {
   return t(key);
 };
 
+// small G1, G2... badge for tables combined with "รวมโต๊ะ"
+const groupNo = (groupId?: string | null) => {
+  if (!groupId) return undefined;
+  const ids = [...new Set(store.tables.map((x) => x.groupId).filter((g): g is string => !!g))].sort();
+  return ids.indexOf(groupId) + 1;
+};
+
 const setActiveTable = (id: string | null) => {
   store.setActiveTable(id);
   if (id) {
@@ -58,12 +65,12 @@ onMounted(() => {
   <div class="h-full flex flex-col bg-slate-50/50 font-sans" style="overflow: hidden;">
     <!-- Top Header -->
     <header class="h-20 bg-white/80 backdrop-blur-md border-b border-slate-200/60 px-10 flex items-center shrink-0 z-20 sticky top-0">
-      <button @click="goBack" class="mr-6 w-10 h-10 bg-white border border-slate-200 rounded-2xl flex items-center justify-center text-slate-400 hover:bg-slate-50 hover:text-indigo-600 hover:border-indigo-200 transition-all active:scale-95 shadow-sm">
-        <ArrowLeft class="w-5 h-5" />
+      <button type="button" :aria-label="t('common.back')" @click="goBack" class="mr-6 w-10 h-10 bg-white border border-slate-200 rounded-2xl flex items-center justify-center text-slate-400 hover:bg-slate-50 hover:text-indigo-600 hover:border-indigo-200 transition-all active:scale-95 shadow-sm">
+        <ArrowLeft class="w-5 h-5" aria-hidden="true" />
       </button>
       <div>
         <h1 class="text-xl font-black text-slate-800 uppercase tracking-widest italic">{{ zoneName }}</h1>
-        <p class="text-[10px] font-bold text-slate-400 uppercase tracking-[0.2em] mt-0.5">{{ tables.length }} โต๊ะทั้งหมดในโซนนี้</p>
+        <p class="text-[10px] font-bold text-slate-400 uppercase tracking-[0.2em] mt-0.5">{{ t("posModule.tablesInZone", { n: tables.length }) }}</p>
       </div>
     </header>
 
@@ -73,7 +80,7 @@ onMounted(() => {
         <div class="w-20 h-20 bg-white rounded-3xl flex items-center justify-center shadow-indigo-100 shadow-xl mb-6">
           <Monitor class="w-10 h-10 opacity-20" />
         </div>
-        <h3 class="text-lg font-black text-slate-400 uppercase tracking-widest">ไม่มีโต๊ะในโซนนี้</h3>
+        <h3 class="text-lg font-black text-slate-400 uppercase tracking-widest">{{ t("posModule.noTablesInZone") }}</h3>
       </div>
 
       <!-- Tables Grid -->
@@ -83,7 +90,12 @@ onMounted(() => {
           :key="table.id" 
           class="card group cursor-pointer hover:shadow-2xl hover:-translate-y-2 transform transition-all duration-500 relative border-2 bg-white rounded-[32px] shadow-sm overflow-hidden"
           :class="store.activeTable?.id === table.id ? 'border-indigo-500 ring-4 ring-indigo-50' : 'border-slate-100'"
+          role="button"
+          tabindex="0"
+          :aria-label="`${t('posModule.table')} ${table.number} ${getStatusLabel(table.status)}`"
           @click="setActiveTable(table.id)"
+          @keydown.enter.prevent="setActiveTable(table.id)"
+          @keydown.space.prevent="setActiveTable(table.id)"
         >
           <!-- Decoration -->
           <div class="absolute -top-12 -right-12 w-24 h-24 bg-indigo-50 rounded-full opacity-0 group-hover:opacity-100 transition-all duration-500"></div>
@@ -98,7 +110,9 @@ onMounted(() => {
               <p class="text-[10px] font-bold text-slate-400 uppercase tracking-widest">{{ t("posModule.elapsedTime") }}</p>
               <div class="flex items-baseline space-x-1">
                 <span class="text-2xl font-black text-indigo-700 font-mono tracking-tighter">{{ table.time }}</span>
-                <span class="text-[10px] font-bold text-slate-400 uppercase">min</span>
+                              </div>
+              <div v-if="groupNo(table.groupId)" class="mt-3">
+                <span class="inline-flex items-center gap-1 text-[10px] font-black px-1.5 py-0.5 rounded-md bg-teal-100 text-teal-700"><Link2 class="w-3 h-3" aria-hidden="true" />{{ t("posModule.groupBadge", { g: groupNo(table.groupId) }) }}</span>
               </div>
             </div>
             <div v-else class="h-14 flex items-center justify-center opacity-5 group-hover:opacity-20 transition-opacity">
