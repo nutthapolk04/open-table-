@@ -80,28 +80,74 @@ model Session {
   startTime    DateTime    @default(now())
   endTime      DateTime?
   orders       Order[]
+  bills           Bill[]
+  serviceRequests ServiceRequest[]
   createdAt    DateTime    @default(now())
   updatedAt    DateTime    @updatedAt
 }
 
+// Status follows UPOS V3 order-services: items carry their own status and the
+// order status is derived from them (see src/services/ordering.js).
 model Order {
   id        String      @id @default(uuid())
   sessionId String
   session   Session     @relation(fields: [sessionId], references: [id], onDelete: Cascade)
-  status    String      @default("PENDING") // PENDING, COOKING, SERVED, CANCELLED
+  status    String      @default("PENDING") // derived: PENDING, COOKING, SERVED, CANCELLED
+  orderedBy String      @default("CUSTOMER") // CUSTOMER (table QR) | CASHIER (POS)
+  remark    String?
   items     OrderItem[]
   createdAt DateTime    @default(now())
   updatedAt DateTime    @updatedAt
 }
 
 model OrderItem {
-  id        String   @id @default(uuid())
-  orderId   String
-  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  menuId    String
-  menu      Menu     @relation(fields: [menuId], references: [id])
-  quantity  Int
-  note      String?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id           String    @id @default(uuid())
+  orderId      String
+  order        Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  menuId       String
+  menu         Menu      @relation(fields: [menuId], references: [id])
+  quantity     Int
+  note         String?
+  // PENDING (waiting for cashier) -> COOKING (sent to kitchen) -> SENDING (optional) -> SERVED; or CANCELLED
+  status       String    @default("PENDING")
+  unitPrice    Float     @default(0) // price snapshot at order time; 0 for items included in the buffet
+  price        Float     @default(0) // line total = unitPrice * quantity
+  isBuffetItem Boolean   @default(false)
+  sentToKitchenAt DateTime?
+  servedAt     DateTime?
+  cancelledAt  DateTime?
+  cancelReason String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+}
+
+model Bill {
+  id            String   @id @default(uuid())
+  billNo        String   @unique
+  sessionId     String
+  session       Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  status        String   @default("PAID") // PAID, CANCELLED
+  kind          String   // cash, qr, card, transfer
+  buffetCharge  Float    @default(0) // tier price x customerCount
+  itemsSubtotal Float    @default(0) // paid extras / a la carte items
+  serviceCharge Float    @default(0)
+  discount      Float    @default(0)
+  vat           Float    @default(0)
+  total         Float
+  received      Float?
+  change        Float?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
+model ServiceRequest {
+  id         String    @id @default(uuid())
+  sessionId  String
+  session    Session   @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  type       String    // CALL_STAFF, REQUEST_BILL
+  status     String    @default("OPEN") // OPEN, DONE
+  note       String?
+  resolvedAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
 }

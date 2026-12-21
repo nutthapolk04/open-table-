@@ -8,7 +8,9 @@
         "prisma:generate": "prisma generate",
         "prisma:migrate": "prisma migrate dev",
         "vercel-build": "prisma generate",
-        "render-build": "npm install && npx prisma generate && npx prisma db push"
+        "render-build": "npm install && npx prisma generate && npx prisma db push",
+        "test": "node --test test/",
+        "db:backfill": "node scripts/backfill-order-items.js"
     },
     "dependencies": {
         "@prisma/client": "^5.0.0",

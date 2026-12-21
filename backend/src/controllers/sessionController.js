@@ -1,9 +1,22 @@
 const crypto = require('crypto');
+const { ITEM_STATUS, OrderingError, canTransition, round2 } = require('../services/ordering');
+const {
+    SESSION_INCLUDE,
+    demoAllowed,
+    sessionPayload,
+    syncOrderStatuses,
+    emitSessionUpdated,
+    sendError,
+} = require('../services/sessionStore');
 
 exports.openSession = async (req, res) => {
     const prisma = req.app.get('prisma');
     const { tableId, tierId, customerCount } = req.body;
     try {
+        const active = await prisma.session.findFirst({ where: { tableId, status: 'ACTIVE' } });
+        if (active) {
+            return res.status(409).json({ error: 'This table already has an open session', code: 'TABLE_OCCUPIED', sessionId: active.id });
+        }
         const token = crypto.randomBytes(16).toString('hex');
         const sessionData = {
             tableId,
@@ -33,42 +46,6 @@ exports.openSession = async (req, res) => {
     }
 };
 
-exports.placeOrder = async (req, res) => {
-    const prisma = req.app.get('prisma');
-    const io = req.app.get('io');
-    const { sessionId, items } = req.body;
-    try {
-        const order = await prisma.order.create({
-            data: {
-                sessionId,
-                status: 'PENDING',
-                items: {
-                    create: items.map(item => ({
-                        menuId: item.menuId,
-                        quantity: item.quantity,
-                        note: item.note
-                    }))
-                }
-            },
-            include: { items: { include: { menu: true } } }
-        });
-
-        // Notify POS and Kitchen
-        io.emit('new-order', order);
-
-        // Fetch updated session and notify customer app
-        const updatedSession = await prisma.session.findUnique({
-            where: { id: sessionId },
-            include: { table: true, tier: true, orders: { include: { items: { include: { menu: true } } } } }
-        });
-        io.to(`session-${sessionId}`).emit('session-updated', updatedSession);
-
-        res.json(order);
-    } catch (error) {
-        res.status(500).json({ error: error.message });
-    }
-};
-
 exports.closeSession = async (req, res) => {
     const prisma = req.app.get('prisma');
     const { sessionId } = req.body;
@@ -93,15 +70,11 @@ exports.getSessionById = async (req, res) => {
     try {
         let session = await prisma.session.findUnique({
             where: { id: req.params.id },
-            include: { 
-                table: { include: { zone: true } }, 
-                tier: true, 
-                orders: { include: { items: { include: { menu: true } } } } 
-            }
+            include: SESSION_INCLUDE
         });
 
-        // AUTO-CREATE DEMO SESSION IF REQUESTED BUT MISSING
-        if (!session && req.params.id === 'demo') {
+        // AUTO-CREATE DEMO SESSION IF REQUESTED BUT MISSING (turn off with ALLOW_DEMO=false)
+        if (!session && req.params.id === 'demo' && demoAllowed()) {
             console.log('Session "demo" not found, creating on-the-fly...');
             const firstTable = await prisma.table.findFirst({ include: { zone: true } });
             const firstTier = await prisma.buffetTier.findFirst();
@@ -115,89 +88,114 @@ exports.getSessionById = async (req, res) => {
                         token: 'demo-token',
                         status: 'ACTIVE'
                     },
-                    include: { 
-                        table: { include: { zone: true } }, 
-                        tier: true, 
-                        orders: { include: { items: { include: { menu: true } } } } 
-                    }
+                    include: SESSION_INCLUDE
                 });
             }
         }
 
-        if (!session) return res.status(404).json({ error: 'Session not found' });
+        if (!session) return res.status(404).json({ error: 'Session not found', code: 'SESSION_NOT_FOUND' });
 
-        res.json(session);
+        res.json(sessionPayload(session));
     } catch (error) {
         res.status(500).json({ error: error.message });
     }
 };
 
+// Legacy POS void (by menu + quantity). Items are kept as CANCELLED for the audit trail
+// instead of being deleted; a partial void splits the line.
 exports.voidOrderItem = async (req, res) => {
     const prisma = req.app.get('prisma');
     const io = req.app.get('io');
     const { sessionId, menuId, quantity } = req.body;
+    const reason = typeof req.body.reason === 'string' && req.body.reason.trim() ? req.body.reason.trim().slice(0, 200) : 'VOID';
     try {
-        // Find orders for the session
-        const orders = await prisma.order.findMany({
-            where: { sessionId, status: { in: ['PENDING', 'COOKING', 'SERVED'] } },
-            include: { items: true },
+        const items = await prisma.orderItem.findMany({
+            where: { menuId, status: { not: ITEM_STATUS.CANCELLED }, order: { sessionId } },
             orderBy: { createdAt: 'desc' }
         });
-
-        let remainingToVoid = quantity || 1;
-        for (const order of orders) {
-            if (remainingToVoid <= 0) break;
-            const items = order.items.filter(i => i.menuId === menuId);
+        const now = new Date();
+        let remainingToVoid = Math.max(1, parseInt(quantity) || 1);
+        await prisma.$transaction(async (tx) => {
             for (const item of items) {
                 if (remainingToVoid <= 0) break;
+                const cancelled = { status: ITEM_STATUS.CANCELLED, cancelledAt: now, cancelReason: reason };
                 if (item.quantity <= remainingToVoid) {
                     remainingToVoid -= item.quantity;
-                    await prisma.orderItem.delete({ where: { id: item.id } });
+                    await tx.orderItem.update({ where: { id: item.id }, data: cancelled });
                 } else {
-                    await prisma.orderItem.update({
+                    const keep = item.quantity - remainingToVoid;
+                    await tx.orderItem.update({
                         where: { id: item.id },
-                        data: { quantity: item.quantity - remainingToVoid }
+                        data: { quantity: keep, price: round2(item.unitPrice * keep) }
+                    });
+                    await tx.orderItem.create({
+                        data: {
+                            orderId: item.orderId,
+                            menuId: item.menuId,
+                            quantity: remainingToVoid,
+                            note: item.note,
+                            unitPrice: item.unitPrice,
+                            price: round2(item.unitPrice * remainingToVoid),
+                            isBuffetItem: item.isBuffetItem,
+                            sentToKitchenAt: item.sentToKitchenAt,
+                            servedAt: item.servedAt,
+                            ...cancelled
+                        }
                     });
                     remainingToVoid = 0;
                 }
             }
-        }
-
-        const updatedSession = await prisma.session.findUnique({
-            where: { id: sessionId },
-            include: { table: true, tier: true, orders: { include: { items: { include: { menu: true } } } } }
+            await syncOrderStatuses(tx, items.map((i) => i.orderId));
         });
-        io.to(`session-${sessionId}`).emit('session-updated', updatedSession);
+
+        const updatedSession = await emitSessionUpdated(io, prisma, sessionId);
         io.emit('order-voided', { sessionId, menuId });
 
-        res.json({ success: true, updatedSession });
+        res.json({ success: true, updatedSession: sessionPayload(updatedSession) });
     } catch (error) {
-        res.status(500).json({ error: error.message });
+        sendError(res, error);
     }
 };
 
+// Legacy order-level status change used by the current POS/kitchen screens.
+// Applies the status to every item of the order that can make that move.
 exports.updateOrderStatus = async (req, res) => {
     const prisma = req.app.get('prisma');
     const io = req.app.get('io');
     const { orderId, status } = req.body;
     try {
-        const order = await prisma.order.update({
-            where: { id: orderId },
-            data: { status },
-            include: { session: true }
+        if (!Object.values(ITEM_STATUS).includes(status)) {
+            throw new OrderingError('INVALID_STATUS', `Unknown status ${status}`);
+        }
+        const order = await prisma.order.findUnique({ where: { id: orderId }, include: { items: true } });
+        if (!order) throw new OrderingError('ORDER_NOT_FOUND', 'Order not found', 404);
+
+        const movable = order.items.filter((i) => canTransition(i.status, status));
+        const now = new Date();
+        const stamp = status === ITEM_STATUS.COOKING ? { sentToKitchenAt: now }
+            : status === ITEM_STATUS.SERVED ? { servedAt: now }
+            : status === ITEM_STATUS.CANCELLED ? { cancelledAt: now, cancelReason: 'CANCELLED' }
+            : {};
+        await prisma.$transaction(async (tx) => {
+            if (movable.length) {
+                await tx.orderItem.updateMany({ where: { id: { in: movable.map((i) => i.id) } }, data: { status, ...stamp } });
+            }
+            await syncOrderStatuses(tx, [order.id]);
         });
 
-        // Notify session room
-        const updatedSession = await prisma.session.findUnique({
-            where: { id: order.sessionId },
-            include: { table: true, tier: true, orders: { include: { items: { include: { menu: true } } } } }
+        const updated = await prisma.order.findUnique({ where: { id: orderId }, include: { session: true, items: true } });
+        await emitSessionUpdated(io, prisma, order.sessionId);
+        io.emit('order-status-updated', updated);
+        io.emit('order:items-updated', {
+            status,
+            orderItemIds: movable.map((i) => i.id),
+            orderIds: [order.id],
+            sessionIds: [order.sessionId]
         });
-        io.to(`session-${order.sessionId}`).emit('session-updated', updatedSession);
-        io.emit('order-status-updated', order);
 
-        res.json(order);
+        res.json(updated);
     } catch (error) {
-        res.status(500).json({ error: error.message });
+        sendError(res, error);
     }
 };
 
@@ -228,10 +226,10 @@ exports.moveSession = async (req, res) => {
 
         const updatedSession = await prisma.session.findUnique({
             where: { id: sessionId },
-            include: { table: true, tier: true, orders: { include: { items: { include: { menu: true } } } } }
+            include: SESSION_INCLUDE
         });
 
-        io.to(`session-${sessionId}`).emit('session-updated', updatedSession);
+        io.to(`session-${sessionId}`).emit('session-updated', sessionPayload(updatedSession));
         io.emit('table-moved');
 
         res.json({ success: true, updatedSession });
@@ -282,10 +280,10 @@ exports.mergeSessions = async (req, res) => {
 
         const updatedTargetSession = await prisma.session.findUnique({
             where: { id: targetSessionId },
-            include: { table: true, tier: true, orders: { include: { items: { include: { menu: true } } } } }
+            include: SESSION_INCLUDE
         });
 
-        io.to(`session-${targetSessionId}`).emit('session-updated', updatedTargetSession);
+        io.to(`session-${targetSessionId}`).emit('session-updated', sessionPayload(updatedTargetSession));
         io.emit('table-merged');
 
         res.json({ success: true, updatedTargetSession });
