@@ -1,18 +1,12 @@
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
-import { createI18n } from 'vue-i18n'
 import './style.css'
+import './styles/ordering.css'
 import App from './App.vue'
 import router from './router'
-import en from './locales/en'
-import th from './locales/th'
+import { i18n } from './locales'
 
-const i18n = createI18n({
-    legacy: false,
-    locale: 'th',
-    fallbackLocale: 'en',
-    messages: { en, th }
-})
+document.documentElement.lang = i18n.global.locale.value
 
 const app = createApp(App)
 app.use(createPinia())

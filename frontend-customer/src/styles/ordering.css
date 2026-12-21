@@ -1,0 +1,224 @@
+/*
+ * Ordering module (customer online ordering) styles.
+ * Every rule is scoped under `.ord-root`. Plain CSS (no same-file @apply).
+ * Font: inherits global Tailwind `sans` (IBM Plex Sans Thai) - never set here.
+ */
+.ord-root {
+  --ord-green: #238186;
+  --ord-green-dark: #1B686C;
+  --ord-green-tint: #DFF0EF;
+  --ord-border: #D9E8E7;
+  --ord-bg: #F8FCFC;
+  --ord-danger: #FF462E;
+  --ord-card: #FFFFFF;
+  --ord-text: #1E293B;
+  --ord-muted: #64748B;
+  --ord-disabled: #8FBFC1;
+  --ord-pill-off: #E6F0EF;
+  --ord-shadow: 0 2px 8px -2px rgb(35 129 134 / .12);
+  --ord-radius: 16px;
+  /* Aliases kept so views not yet restyled keep resolving. */
+  --ord-primary: var(--ord-green);
+  --ord-primary-hover: var(--ord-green-dark);
+  --ord-primary-soft: var(--ord-green-tint);
+  --ord-primary-disabled: var(--ord-disabled);
+  --ord-field: var(--ord-bg);
+  background: var(--ord-bg);
+  color: var(--ord-text);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.ord-root .ord-card {
+  background: var(--ord-card);
+  border: 1px solid var(--ord-border);
+  border-radius: var(--ord-radius);
+  box-shadow: none;
+}
+
+.ord-root .ord-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .5rem;
+  width: 100%;
+  height: 3rem;
+  border-radius: 16px;
+  background: var(--ord-green);
+  color: #fff;
+  font-weight: 600;
+  box-shadow: none;
+  transition: background-color .15s, transform .1s;
+}
+.ord-root .ord-btn:hover { background: var(--ord-green-dark); }
+.ord-root .ord-btn:active { transform: scale(.98); }
+.ord-root .ord-btn:disabled {
+  background: var(--ord-disabled);
+  cursor: not-allowed;
+  box-shadow: none;
+  transform: none;
+}
+.ord-root .ord-btn-ghost {
+  background: #fff;
+  color: var(--ord-text);
+  border: 1px solid var(--ord-border);
+  box-shadow: none;
+}
+.ord-root .ord-btn-ghost:hover { background: var(--ord-green-tint); }
+.ord-root .ord-btn-danger { background: var(--ord-danger); color: #fff; }
+.ord-root .ord-btn-danger:hover { background: #E63A24; }
+
+.ord-root .ord-input,
+.ord-root .ord-textarea {
+  width: 100%;
+  height: 3rem;
+  border-radius: 16px;
+  background: var(--ord-bg);
+  border: 1px solid var(--ord-border);
+  padding: 0 1.25rem;
+  font-size: 1rem;
+  color: var(--ord-text);
+}
+.ord-root .ord-input:focus,
+.ord-root .ord-textarea:focus {
+  outline: none;
+  border-color: var(--ord-green);
+  box-shadow: 0 0 0 3px rgb(35 129 134 / .2);
+}
+.ord-root .ord-input::placeholder,
+.ord-root .ord-textarea::placeholder { color: var(--ord-muted); }
+.ord-root .ord-textarea {
+  height: auto;
+  min-height: 6rem;
+  padding: 1rem 1.25rem;
+  resize: none;
+}
+
+.ord-root .ord-chip,
+.ord-root .ord-chip-on {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 2.75rem;
+  padding: 0 1.5rem;
+  border-radius: 9999px;
+  white-space: nowrap;
+  font-weight: 600;
+  background: #fff;
+  color: var(--ord-text);
+  border: 1px solid var(--ord-border);
+  transition: background-color .15s, color .15s;
+}
+.ord-root .ord-chip-on { background: var(--ord-green); border-color: var(--ord-green); color: #fff; }
+
+.ord-root .ord-radio {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  border-radius: 9999px;
+  border: 2px solid var(--ord-border);
+  background: #fff;
+}
+.ord-root .ord-radio.is-on,
+.ord-root .ord-radio[aria-checked='true'] { border-color: var(--ord-green); }
+.ord-root .ord-radio.is-on::after,
+.ord-root .ord-radio[aria-checked='true']::after {
+  content: '';
+  width: 10px;
+  height: 10px;
+  border-radius: 9999px;
+  background: var(--ord-green);
+}
+
+.ord-root .ord-qty {
+  display: inline-flex;
+  align-items: center;
+  gap: .25rem;
+  padding: 4px;
+  border-radius: 9999px;
+  background: var(--ord-bg);
+  border: 1px solid var(--ord-border);
+}
+.ord-root .ord-qty > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 9999px;
+  background: #fff;
+  color: var(--ord-green);
+  box-shadow: 0 1px 3px rgb(15 23 42 / .12);
+}
+.ord-root .ord-qty > button.ord-qty-fill { background: var(--ord-green); color: #fff; }
+.ord-root .ord-qty > span {
+  min-width: 2rem;
+  text-align: center;
+  font-weight: 700;
+}
+
+.ord-root .ord-price { color: var(--ord-green); font-weight: 700; }
+/* Page title + EN/TH pill + bottom tab bar (shell). */
+.ord-root .ord-title { font-size: 1.75rem; line-height: 2.25rem; font-weight: 800; color: var(--ord-text); }
+/* Wrapping header title: shrinks on narrow phones, allows 2 lines beside the EN/TH pill. */
+.ord-root .ord-title-fit { font-size: clamp(1.25rem, 6vw, 1.75rem); line-height: 1.2; }
+.ord-root .ord-lang {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px;
+  border-radius: 9999px;
+  background: var(--ord-pill-off);
+}
+.ord-root .ord-lang > button {
+  height: 2.25rem;
+  padding: 0 1.25rem;
+  border-radius: 9999px;
+  font-size: .875rem;
+  font-weight: 600;
+  color: var(--ord-muted);
+  transition: background-color .15s, color .15s;
+}
+.ord-root .ord-lang > button.is-on { background: var(--ord-green); color: #fff; }
+.ord-root .ord-tabbar {
+  background: #fff;
+  border-top: 1px solid var(--ord-border);
+}
+.ord-root .ord-tab { color: var(--ord-muted); }
+.ord-root .ord-tab.is-on { color: var(--ord-green); }
+.ord-root .ord-label { font-size: .875rem; color: var(--ord-muted); }
+.ord-root .ord-req::after { content: ' *'; color: var(--ord-danger); }
+
+@keyframes ord-fade-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes ord-scale-in {
+  from { opacity: 0; transform: scale(.95); }
+  to { opacity: 1; transform: scale(1); }
+}
+.ord-root .ord-fade-in { animation: ord-fade-in .25s ease-out; }
+.ord-root .ord-scale-in { animation: ord-scale-in .25s ease-out; }
+.ord-root .ord-noscroll { scrollbar-width: none; -ms-overflow-style: none; }
+.ord-root .ord-noscroll::-webkit-scrollbar { display: none; }
+
+/* ---- Additions for the table-ordering app (not in UPOS source) ---- */
+.ord-root :focus-visible { outline: 2px solid var(--ord-green); outline-offset: 2px; }
+.ord-root button { cursor: pointer; }
+.ord-root button:disabled { cursor: not-allowed; }
+.ord-root .ord-chip-status {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px .625rem;
+  border-radius: 9999px;
+  font-size: .75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ord-root .ord-sheet-up { animation: ord-sheet-up .25s ease-out; }
+@keyframes ord-sheet-up { from { transform: translateY(100%); } to { transform: translateY(0); } }
+@media (prefers-reduced-motion: reduce) {
+  .ord-root .ord-fade-in, .ord-root .ord-scale-in, .ord-root .ord-sheet-up { animation: none; }
+}
