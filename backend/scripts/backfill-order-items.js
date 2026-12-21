@@ -46,6 +46,15 @@ async function main() {
             await prisma.order.update({ where: { id: orderId }, data: { status: deriveOrderStatus(rows) } });
         }
         console.log(`Backfilled ${updated} order items across ${touchedOrders.size} orders`);
+
+        // autoSeed stores image URLs with BACKEND_URL, falling back to localhost when it was unset.
+        const backendUrl = (process.env.BACKEND_URL || '').replace(/\/$/, '');
+        if (backendUrl && backendUrl !== 'http://localhost:3000') {
+            const fixed = await prisma.$executeRaw`
+                UPDATE "Menu" SET image = ${backendUrl} || substring(image from 22)
+                WHERE image LIKE 'http://localhost:3000/%'`;
+            console.log(`Rewrote ${fixed} menu image URLs to ${backendUrl}`);
+        }
     } finally {
         await prisma.$disconnect();
     }
