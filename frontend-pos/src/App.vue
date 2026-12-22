@@ -4,6 +4,7 @@ import { useRoute } from "vue-router";
 import { useI18n } from "vue-i18n";
 import { Monitor, Settings, Globe, ChefHat, ClipboardList, Receipt } from "lucide-vue-next";
 import { usePosStore } from "./stores/pos";
+import { FEATURES } from "./utils/features";
 
 const route = useRoute();
 const { t, locale } = useI18n();
