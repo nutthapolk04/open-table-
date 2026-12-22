@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
+import { ref, computed, onMounted } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { 
   Settings, 
@@ -29,6 +29,9 @@ const activeTab = ref<'zones' | 'tiers' | 'menu' | 'kitchens' | 'bill'>('zones')
 // Form States
 const showAddModal = ref(false);
 const loading = ref(false);
+// first load only: later refreshes (after adding a zone/table) keep the content on screen
+const initialLoading = ref(true);
+const showSkeleton = computed(() => initialLoading.value && (activeTab.value === 'zones' || activeTab.value === 'tiers'));
 
 const fetchData = async () => {
     loading.value = true;
@@ -36,6 +39,7 @@ const fetchData = async () => {
         await store.fetchInitialData();
     } finally {
         loading.value = false;
+        initialLoading.value = false;
     }
 };
 
@@ -174,8 +178,16 @@ const selectTab = (tab: any) => activeTab.value = tab;
 
       <!-- Main Config Area -->
       <main class="flex-1 overflow-y-auto p-12 custom-scrollbar">
+        <!-- shell is rendered immediately; placeholder until the first data load finishes -->
+        <div v-if="showSkeleton" role="status" aria-busy="true" class="space-y-8 animate-pulse" data-test="settings-skeleton">
+          <span class="sr-only">{{ t('settings.loading') }}</span>
+          <div class="h-8 w-64 bg-slate-200 rounded-xl" aria-hidden="true"></div>
+          <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-8" aria-hidden="true">
+            <div v-for="n in 3" :key="n" class="h-44 bg-slate-200/70 rounded-[40px]"></div>
+          </div>
+        </div>
         <!-- Zones & Tables Content -->
-        <div v-if="activeTab === 'zones'" class="space-y-12 animate-in fade-in slide-in-from-bottom-2 duration-300">
+        <div v-if="activeTab === 'zones' && !showSkeleton" class="space-y-12 animate-in fade-in slide-in-from-bottom-2 duration-300">
           <section>
             <div class="flex justify-between items-center mb-8">
               <div>
@@ -234,7 +246,7 @@ const selectTab = (tab: any) => activeTab.value = tab;
         </div>
 
         <!-- Buffet Tiers Content -->
-        <div v-if="activeTab === 'tiers'" class="space-y-12 animate-in fade-in slide-in-from-bottom-2 duration-300">
+        <div v-if="activeTab === 'tiers' && !showSkeleton" class="space-y-12 animate-in fade-in slide-in-from-bottom-2 duration-300">
           <section>
             <div class="flex justify-between items-center mb-8 border-b border-slate-200 pb-8">
               <div>

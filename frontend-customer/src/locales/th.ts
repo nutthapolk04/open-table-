@@ -58,7 +58,7 @@ export default {
     status: {
         PENDING: 'รอยืนยัน',
         COOKING: 'กำลังทำ',
-        SENDING: 'กำลังเสิร์ฟ',
+        SENDING: 'กำลังนำส่ง',
         SERVED: 'เสิร์ฟแล้ว',
         CANCELLED: 'ยกเลิก',
     },

@@ -3,6 +3,7 @@ import { useI18n } from 'vue-i18n'
 import { Hourglass } from 'lucide-vue-next'
 import BottomSheet from './BottomSheet.vue'
 
+defineProps<{ busy?: boolean }>()
 const emit = defineEmits<{ close: []; viewOrders: [] }>()
 const { t } = useI18n()
 </script>
@@ -18,7 +19,7 @@ const { t } = useI18n()
     </div>
     <template #footer>
       <div class="flex flex-col gap-2">
-        <button type="button" class="ord-btn" @click="emit('viewOrders')">{{ t('submitted.viewOrders') }}</button>
+        <button type="button" class="ord-btn" :disabled="busy" :aria-busy="busy ? 'true' : undefined" @click="emit('viewOrders')">{{ t('submitted.viewOrders') }}</button>
         <button type="button" class="ord-btn ord-btn-ghost" @click="emit('close')">{{ t('submitted.keepOrdering') }}</button>
       </div>
     </template>

@@ -25,6 +25,7 @@ export default {
       change: "CHANGE",
       printedAt: "เวลา ณ ที่พิมพ์",
       thanks: "*** ขอบคุณที่มาใช้บริการ ***",
+      included: "รวมในบุฟเฟต์ / included",
       buffetLine: "{tier} {price} x {guests}",
       kinds: { qr: "QR PromptPay", cash: "Cash", wallet: "Wallet", edc: "EDC Card" },
     },

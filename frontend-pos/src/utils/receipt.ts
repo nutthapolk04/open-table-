@@ -55,6 +55,13 @@ export interface ReceiptItemLine {
   total: number;
 }
 
+/** Buffet-included item (isBuffetItem, 0 baht): printed as quantity only, never as a charge. */
+export interface ReceiptIncludedLine {
+  name: string;
+  nameTh: string | null;
+  quantity: number;
+}
+
 export interface ReceiptData {
   shopName: string;
   branchName: string;
@@ -75,6 +82,8 @@ export interface ReceiptData {
   voidReason: string | null;
 
   buffet: ReceiptBuffetLine[];
+  /** items covered by the buffet price; the server merges them across tables, so they are listed once under the buffet line(s) */
+  included: ReceiptIncludedLine[];
   items: ReceiptItemLine[];
 
   /** AMOUNT: buffet + items before discount */
@@ -204,6 +213,9 @@ const paidItems = (items: LineItemInput[]): ReceiptItemLine[] =>
     .filter((i) => !i.isBuffetItem)
     .map((i) => ({ name: i.name, nameTh: i.nameTh ?? null, quantity: i.quantity, unitPrice: i.unitPrice, total: i.total }));
 
+const includedItems = (items: LineItemInput[]): ReceiptIncludedLine[] =>
+  items.filter((i) => i.isBuffetItem).map((i) => ({ name: i.name, nameTh: i.nameTh ?? null, quantity: i.quantity }));
+
 const tableNumbers = (tables: TableInput[]): string[] => tables.map((t) => t.number).filter((n): n is string => !!n);
 
 /** From a bill fetched with GET /bills/:id (bills screen reprint). */
@@ -221,6 +233,7 @@ export function fromBill(bill: BillInput, settings?: Partial<ReceiptSettings> | 
     voided: bill.status === "VOIDED",
     voidReason: bill.voidReason ?? null,
     buffet: buffetLines(tables, null, lines?.buffetCharge ?? bill.buffetCharge, lines?.customerCount ?? 0),
+    included: includedItems(lines?.items ?? []),
     items: paidItems(lines?.items ?? []),
     amount: bill.buffetCharge + bill.itemsSubtotal,
     discount: bill.discount,
@@ -247,6 +260,7 @@ export function fromCheckout(result: CheckoutInput, settings?: Partial<ReceiptSe
     voided: result.bill.status === "VOIDED",
     voidReason: null,
     buffet: buffetLines(b.tables, b.tier ?? null, b.buffetCharge, b.customerCount ?? 0),
+    included: includedItems(b.items),
     items: paidItems(b.items),
     amount: b.subtotal,
     discount: b.discount,
@@ -261,8 +275,45 @@ export function fromCheckout(result: CheckoutInput, settings?: Partial<ReceiptSe
   };
 }
 
-/** Fixed sample for the settings preview. */
-export function sampleReceipt(settings?: Partial<ReceiptSettings> | null): ReceiptData {
+/** Bill-section values that drive the sample amounts (same fields as GET /settings). */
+export interface SampleCharges {
+  serviceChargeEnabled: boolean;
+  serviceChargeRate: number | string;
+  vatEnabled: boolean;
+  vatRate: number | string;
+}
+
+const round2 = (n: number): number => Math.round((Number(n) || 0) * 100) / 100;
+/** Same guard as the server: off or not a number -> 0, never negative; the form caps at 100. */
+const effectiveRate = (enabled: boolean, rate: number | string): number => {
+  const n = Number(rate);
+  return enabled && Number.isFinite(n) ? Math.min(100, Math.max(0, n)) : 0;
+};
+
+/**
+ * Sample for the settings preview. Amounts follow the server rule (backend applyCharges):
+ * discount first, service charge on the discounted amount, VAT on discounted + service charge.
+ * Defaults to the shipped defaults (SC 10%, VAT 7%) when no charges are given.
+ */
+export function sampleReceipt(settings?: Partial<ReceiptSettings> | null, charges?: SampleCharges | null): ReceiptData {
+  const c = charges ?? { serviceChargeEnabled: true, serviceChargeRate: 10, vatEnabled: true, vatRate: 7 };
+  const scRate = effectiveRate(c.serviceChargeEnabled, c.serviceChargeRate);
+  const vatRate = effectiveRate(c.vatEnabled, c.vatRate);
+  const buffet: ReceiptBuffetLine[] = [
+    { table: "A1", tierName: "Premium", unitPrice: 399, guests: 2, amount: 798 },
+    { table: "A2", tierName: "Standard", unitPrice: 299, guests: 3, amount: 897 },
+  ];
+  const items: ReceiptItemLine[] = [
+    { name: "Thai Milk Tea", nameTh: "ชาไทย", quantity: 2, unitPrice: 45, total: 90 },
+    { name: "Beer Singha", nameTh: "เบียร์สิงห์", quantity: 3, unitPrice: 85, total: 255 },
+  ];
+  const amount = round2(buffet.reduce((s, b) => s + b.amount, 0) + items.reduce((s, i) => s + i.total, 0));
+  const discount = Math.min(40, amount);
+  const discounted = round2(amount - discount);
+  const serviceCharge = round2((discounted * scRate) / 100);
+  const vat = round2(((discounted + serviceCharge) * vatRate) / 100);
+  const total = round2(discounted + serviceCharge + vat);
+  const received = Math.ceil(total / 100) * 100;
   return {
     ...header(settings),
     billNo: "B2612210042",
@@ -271,24 +322,22 @@ export function sampleReceipt(settings?: Partial<ReceiptSettings> | null): Recei
     tables: ["A1", "A2"],
     voided: false,
     voidReason: null,
-    buffet: [
-      { table: "A1", tierName: "Premium", unitPrice: 399, guests: 2, amount: 798 },
-      { table: "A2", tierName: "Standard", unitPrice: 299, guests: 3, amount: 897 },
+    buffet,
+    included: [
+      { name: "Crispy Pork Belly", nameTh: "หมูกรอบ", quantity: 4 },
+      { name: "Fresh Salmon Sashimi", nameTh: "ซาชิมิแซลมอน", quantity: 2 },
     ],
-    items: [
-      { name: "Thai Milk Tea", nameTh: "ชาไทย", quantity: 2, unitPrice: 45, total: 90 },
-      { name: "Beer Singha", nameTh: "เบียร์สิงห์", quantity: 3, unitPrice: 85, total: 255 },
-    ],
-    amount: 2040,
-    discount: 40,
-    serviceCharge: 200,
-    serviceChargeRate: 10,
-    vat: 154,
-    vatRate: 7,
-    total: 2354,
+    items,
+    amount,
+    discount,
+    serviceCharge,
+    serviceChargeRate: scRate,
+    vat,
+    vatRate,
+    total,
     kind: "cash",
-    received: 2400,
-    change: 46,
+    received,
+    change: round2(received - total),
   };
 }
 

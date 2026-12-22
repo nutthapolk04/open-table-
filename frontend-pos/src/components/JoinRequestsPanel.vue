@@ -10,7 +10,8 @@ const props = defineProps<{ now: number }>();
 const store = usePosStore();
 const { t } = useI18n();
 const busyId = ref<string | null>(null);
-const confirmId = ref<string | null>(null);
+const confirm = ref<{ id: string; action: "approve" | "reject" } | null>(null);
+const confirmId = computed(() => confirm.value?.id ?? null);
 const error = ref<string | null>(null);
 
 const requests = computed(() => store.deviceRequests);
@@ -20,6 +21,7 @@ const tableLabel = (r: DeviceRequest) => {
   return tb.zone?.name ? `${tb.number} · ${tb.zone.name}` : tb.number;
 };
 const tag = (r: DeviceRequest) => r.deviceId.slice(-4);
+const allowText = (r: DeviceRequest) => t("queue.allowConfirm", { device: t("queue.deviceTag", { id: tag(r) }), table: tableLabel(r) });
 
 const decide = async (r: DeviceRequest, action: "approve" | "reject") => {
   busyId.value = r.id;
@@ -27,7 +29,7 @@ const decide = async (r: DeviceRequest, action: "approve" | "reject") => {
   try {
     if (action === "approve") await store.approveDevice(r.id);
     else await store.rejectDevice(r.id);
-    confirmId.value = null;
+    confirm.value = null;
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e);
   } finally {
@@ -67,7 +69,7 @@ const decide = async (r: DeviceRequest, action: "approve" | "reject") => {
             :disabled="busyId === r.id"
             :aria-label="`${t('queue.allow')} ${t('posModule.table')} ${tableLabel(r)} ${t('queue.deviceTag', { id: tag(r) })}`"
             class="flex-1 px-3 py-2 rounded-xl text-xs font-black bg-slate-900 text-white hover:bg-black disabled:opacity-50 flex items-center justify-center gap-1 active:scale-95 transition"
-            @click="decide(r, 'approve')"
+            @click="confirm = { id: r.id, action: 'approve' }"
           >
             <Check class="w-3.5 h-3.5" aria-hidden="true" />{{ t("queue.allow") }}
           </button>
@@ -76,10 +78,27 @@ const decide = async (r: DeviceRequest, action: "approve" | "reject") => {
             :disabled="busyId === r.id"
             :aria-label="`${t('queue.decline')} ${t('posModule.table')} ${tableLabel(r)} ${t('queue.deviceTag', { id: tag(r) })}`"
             class="flex-1 px-3 py-2 rounded-xl text-xs font-black bg-white text-rose-600 border border-rose-200 hover:bg-rose-50 disabled:opacity-50 flex items-center justify-center gap-1 active:scale-95 transition"
-            @click="confirmId = r.id"
+            @click="confirm = { id: r.id, action: 'reject' }"
           >
             <X class="w-3.5 h-3.5" aria-hidden="true" />{{ t("queue.decline") }}
           </button>
+        </div>
+        <div
+          v-else-if="confirm?.action === 'approve'"
+          class="rounded-xl bg-emerald-50 border border-emerald-200 p-3 space-y-2"
+          role="alertdialog"
+          :aria-label="allowText(r)"
+          data-test="allow-confirm"
+        >
+          <p class="text-xs font-bold text-emerald-800">{{ allowText(r) }}</p>
+          <div class="flex gap-2">
+            <button type="button" :disabled="busyId === r.id" class="flex-1 px-3 py-2 rounded-xl text-xs font-black bg-slate-900 text-white hover:bg-black disabled:opacity-50 active:scale-95 transition" @click="decide(r, 'approve')">
+              {{ t("queue.allowYes") }}
+            </button>
+            <button type="button" :disabled="busyId === r.id" class="flex-1 px-3 py-2 rounded-xl text-xs font-black bg-white text-slate-600 border border-slate-200 hover:bg-slate-50 active:scale-95 transition" @click="confirm = null">
+              {{ t("queue.keep") }}
+            </button>
+          </div>
         </div>
         <div v-else class="rounded-xl bg-rose-50 border border-rose-200 p-3 space-y-2" role="alertdialog" :aria-label="t('queue.declineConfirm')">
           <p class="text-xs font-bold text-rose-700">{{ t("queue.declineConfirm") }}</p>
@@ -87,7 +106,7 @@ const decide = async (r: DeviceRequest, action: "approve" | "reject") => {
             <button type="button" :disabled="busyId === r.id" class="flex-1 px-3 py-2 rounded-xl text-xs font-black bg-rose-600 text-white hover:bg-rose-700 disabled:opacity-50 active:scale-95 transition" @click="decide(r, 'reject')">
               {{ t("queue.declineYes") }}
             </button>
-            <button type="button" :disabled="busyId === r.id" class="flex-1 px-3 py-2 rounded-xl text-xs font-black bg-white text-slate-600 border border-slate-200 hover:bg-slate-50 active:scale-95 transition" @click="confirmId = null">
+            <button type="button" :disabled="busyId === r.id" class="flex-1 px-3 py-2 rounded-xl text-xs font-black bg-white text-slate-600 border border-slate-200 hover:bg-slate-50 active:scale-95 transition" @click="confirm = null">
               {{ t("queue.keep") }}
             </button>
           </div>

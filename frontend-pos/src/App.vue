@@ -101,8 +101,9 @@ const toggleLanguage = () => {
       </header>
 
       <main class="flex-1 overflow-hidden">
+        <!-- explicit duration: do not depend on transitionend / computed styles, so a view without an element root can never leave the page blank -->
         <router-view v-slot="{ Component }">
-          <transition name="fade" mode="out-in">
+          <transition name="fade" mode="out-in" :duration="{ enter: 150, leave: 150 }">
             <component :is="Component" />
           </transition>
         </router-view>

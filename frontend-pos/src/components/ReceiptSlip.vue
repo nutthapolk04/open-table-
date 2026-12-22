@@ -63,6 +63,8 @@ const buffetText = (b: ReceiptData["buffet"][number]) => {
       <hr />
       <ul class="rs-rows">
         <li v-for="(b, i) in data.buffet" :key="`b${i}`"><span>{{ buffetText(b) }}</span><span class="rs-r">{{ m(b.amount) }}</span></li>
+        <li v-if="data.included.length" class="rs-inc-head" data-test="receipt-included-head"><span class="rs-small">{{ t("receipt.slip.included") }}</span></li>
+        <li v-for="(it, i) in data.included" :key="`n${i}`" class="rs-inc" data-test="receipt-included"><span>{{ it.quantity }} x {{ itemName(it) }}</span></li>
         <li v-for="(it, i) in data.items" :key="`i${i}`"><span>{{ it.quantity }} x {{ itemName(it) }}</span><span class="rs-r">{{ m(it.total) }}</span></li>
       </ul>
       <hr />
@@ -121,6 +123,8 @@ const buffetText = (b: ReceiptData["buffet"][number]) => {
 .receipt-slip .rs-rows > li { display: flex; justify-content: space-between; gap: 3mm; }
 .receipt-slip .rs-fields dd { margin: 0; text-align: right; }
 .receipt-slip .rs-r { text-align: right; white-space: nowrap; }
+.receipt-slip .rs-inc-head { margin-top: 0.5mm; }
+.receipt-slip .rs-inc { padding-left: 3mm; font-size: 10pt; }
 .receipt-slip .rs-total { font-weight: 700; font-size: 13pt; }
 
 .receipt-slip-print { display: none; }

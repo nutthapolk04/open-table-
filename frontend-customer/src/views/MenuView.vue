@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { Clock } from 'lucide-vue-next'
 import CartBar from '../components/CartBar.vue'
@@ -14,12 +14,14 @@ import SearchInput from '../components/SearchInput.vue'
 import SessionHeader from '../components/SessionHeader.vue'
 import SubmittedSheet from '../components/SubmittedSheet.vue'
 import { useLocalized } from '../composables/useLocalized'
+import { loadOrdersView } from '../router'
 import { useOrderingStore } from '../stores/ordering'
 import type { MenuItem } from '../types'
 
 const { t, te } = useI18n()
 const pick = useLocalized()
 const router = useRouter()
+const route = useRoute()
 const store = useOrderingStore()
 
 const ALL = '__all'
@@ -50,9 +52,19 @@ function onConfirm(p: { quantity: number; note: string }) {
   if (selected.value) store.addToCart(selected.value, p.quantity, p.note)
   selected.value = null
 }
-function viewOrders() {
-  store.submittedOpen = false
-  void router.push(`/table/${store.sessionId}/orders`)
+const navigating = ref(false)
+onMounted(() => { void loadOrdersView().catch(() => {}) })
+async function viewOrders() {
+  if (navigating.value) return
+  navigating.value = true
+  try {
+    // route param (not store.sessionId) so we always stay on the session in the address bar;
+    // keep the sheet up until the orders page has really loaded so the tap never looks dead
+    await router.push({ name: 'orders', params: { sessionId: String(route.params.sessionId || store.sessionId) } })
+  } finally {
+    navigating.value = false
+    store.submittedOpen = false
+  }
 }
 </script>
 
@@ -98,7 +110,7 @@ function viewOrders() {
 
     <ProductSheet v-if="selected" :item="selected" :buffet="store.isBuffet" @close="selected = null" @confirm="onConfirm" />
     <CartSheet v-if="cartOpen" @close="cartOpen = false" />
-    <SubmittedSheet v-if="store.submittedOpen" @close="store.submittedOpen = false" @view-orders="viewOrders" />
+    <SubmittedSheet v-if="store.submittedOpen" :busy="navigating" @close="store.submittedOpen = false" @view-orders="viewOrders" />
     <CartBar v-if="store.cartCount > 0 && !cartOpen" :count="store.cartCount" :total="store.cartTotal" @open="cartOpen = true" />
   </section>
 </template>

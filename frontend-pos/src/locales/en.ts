@@ -172,6 +172,7 @@ export default {
     appName: "POS",
   },
   settings: {
+    loading: "Loading settings...",
     title: "System settings",
     tabZones: "Zones & tables",
     tabTiers: "Buffet tiers",
@@ -238,6 +239,8 @@ export default {
     deviceTag: "Device {id}",
     allow: "Allow",
     decline: "Decline",
+    allowConfirm: "Allow phone {device} to join table {table}?",
+    allowYes: "Confirm allow",
     declineConfirm: "Decline this phone?",
     declineYes: "Confirm decline",
     keep: "Cancel",

@@ -34,7 +34,8 @@ const receiptErrors = computed(() => {
   }
   return out;
 });
-const preview = computed(() => sampleReceipt(receiptForm.value));
+// live: follows the service charge / VAT switches and rates typed in this same panel (unsaved)
+const preview = computed(() => sampleReceipt(receiptForm.value, form.value));
 const loaded = ref(false);
 const saving = ref(false);
 const message = ref<{ type: "ok" | "error"; text: string } | null>(null);

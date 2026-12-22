@@ -172,6 +172,7 @@ export default {
     appName: "POS",
   },
   settings: {
+    loading: "กำลังโหลดการตั้งค่า...",
     title: "ตั้งค่าระบบ",
     tabZones: "โซนและโต๊ะ",
     tabTiers: "แพ็กเกจบุฟเฟต์",
@@ -238,6 +239,8 @@ export default {
     deviceTag: "เครื่อง {id}",
     allow: "อนุญาต",
     decline: "ไม่อนุญาต",
+    allowConfirm: "อนุญาตโทรศัพท์ {device} เข้าร่วมโต๊ะ {table}?",
+    allowYes: "ยืนยันอนุญาต",
     declineConfirm: "ไม่อนุญาตโทรศัพท์เครื่องนี้?",
     declineYes: "ยืนยันไม่อนุญาต",
     keep: "ยกเลิก",

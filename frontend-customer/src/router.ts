@@ -1,5 +1,9 @@
 import { createRouter, createWebHistory } from 'vue-router'
 
+// Shared so MenuView can warm the chunk: without it the first "view orders" tap waits for the
+// lazy chunk (a second or more on dev / slow phones) while the submitted sheet has already closed.
+export const loadOrdersView = () => import('./views/OrdersView.vue')
+
 const routes = [
     { path: '/', redirect: '/table/demo' },
     {
@@ -12,7 +16,7 @@ const routes = [
         component: () => import('./views/TableLayout.vue'),
         children: [
             { path: '', name: 'menu', component: () => import('./views/MenuView.vue') },
-            { path: 'orders', name: 'orders', component: () => import('./views/OrdersView.vue') }
+            { path: 'orders', name: 'orders', component: loadOrdersView }
         ]
     },
     // Catch-all to prevent blank screen
