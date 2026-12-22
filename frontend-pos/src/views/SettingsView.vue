@@ -21,6 +21,7 @@ import api from '../api';
 import { usePosStore } from '../stores/pos';
 import KitchenSettingsPanel from '../components/KitchenSettingsPanel.vue';
 import BillSettingsPanel from '../components/BillSettingsPanel.vue';
+import { FEATURES } from '../utils/features';
 
 const { t } = useI18n();
 const store = usePosStore();
@@ -164,6 +165,7 @@ const selectTab = (tab: any) => activeTab.value = tab;
           <ChevronRight v-if="activeTab === 'kitchens'" class="ml-auto w-4 h-4" aria-hidden="true" />
         </button>
         <button
+          v-if="FEATURES.billSettingsTab"
           type="button"
           @click="selectTab('bill')"
           :aria-current="activeTab === 'bill' ? 'page' : undefined"
@@ -287,7 +289,7 @@ const selectTab = (tab: any) => activeTab.value = tab;
         </div>
 
         <KitchenSettingsPanel v-if="activeTab === 'kitchens'" />
-        <BillSettingsPanel v-if="activeTab === 'bill'" />
+        <BillSettingsPanel v-if="FEATURES.billSettingsTab && activeTab === 'bill'" />
       </main>
     </div>
 

@@ -64,7 +64,7 @@ const toggleLanguage = () => {
           <div class="absolute left-full ml-4 px-3 py-1.5 bg-slate-900 text-white text-[10px] font-bold rounded-lg opacity-0 group-hover:opacity-100 pointer-events-none transition-opacity whitespace-nowrap z-50 shadow-xl border border-slate-700">{{ t('shell.navKitchen') }}</div>
         </router-link>
 
-        <router-link to="/bills" :aria-label="t('bills.title')" class="w-14 h-14 rounded-2xl flex items-center justify-center transition-all group relative" :class="route.path === '/bills' ? 'bg-sidebar-active text-white shadow-lg ring-2 ring-brand-500' : 'text-slate-400 hover:bg-sidebar-active hover:text-slate-300'">
+        <router-link v-if="FEATURES.billsPage" to="/bills" :aria-label="t('bills.title')" class="w-14 h-14 rounded-2xl flex items-center justify-center transition-all group relative" :class="route.path === '/bills' ? 'bg-sidebar-active text-white shadow-lg ring-2 ring-brand-500' : 'text-slate-400 hover:bg-sidebar-active hover:text-slate-300'">
           <Receipt class="w-6 h-6" />
           <div class="absolute left-full ml-4 px-3 py-1.5 bg-slate-900 text-white text-[10px] font-bold rounded-lg opacity-0 group-hover:opacity-100 pointer-events-none transition-opacity whitespace-nowrap z-50 shadow-xl border border-slate-700">{{ t('bills.title') }}</div>
         </router-link>

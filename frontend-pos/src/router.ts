@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from "vue-router";
+import { FEATURES } from "./utils/features";
 
 const routes = [
   { path: "/", redirect: "/tables" },
@@ -30,7 +31,10 @@ const routes = [
   {
     path: "/bills",
     name: "bills",
-    component: () => import("./views/BillsView.vue"),
+    // hidden while FEATURES.billsPage is off; the view itself is kept
+    ...(FEATURES.billsPage
+      ? { component: () => import("./views/BillsView.vue") }
+      : { redirect: "/" }),
   },
   {
     path: "/settings",

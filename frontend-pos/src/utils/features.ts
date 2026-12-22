@@ -4,4 +4,8 @@
 export const FEATURES = {
   /** "ขอเข้าร่วมโต๊ะ" panel + sidebar badge for late-phone join requests. */
   joinRequestsPanel: false,
+  /** "รายการบิล" page (list, reprint, void) + its sidebar icon. */
+  billsPage: false,
+  /** "บิล (Bill)" tab in settings (VAT, service charge, receipt header). */
+  billSettingsTab: false,
 } as const;
