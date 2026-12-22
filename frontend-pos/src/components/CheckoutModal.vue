@@ -421,12 +421,7 @@ const qrValue = computed(() => (qrBill.value ? `OPENTABLE-DEMO-QR|${qrBill.value
               </div>
             </div>
 
-            <div v-else-if="paymentKind === 'qr'" class="text-center py-8 px-8 bg-slate-50 border border-dashed border-slate-200 rounded-2xl">
-              <QrCode class="w-10 h-10 mx-auto text-slate-300 mb-2" aria-hidden="true" />
-              <p class="text-slate-500 font-bold">{{ t("posModule.checkout.qrHint") }}</p>
-            </div>
-
-            <div v-else class="text-center py-10 px-8 bg-slate-50 border border-dashed border-slate-200 rounded-2xl">
+            <div v-else-if="paymentKind !== 'qr'" class="text-center py-10 px-8 bg-slate-50 border border-dashed border-slate-200 rounded-2xl">
               <p class="text-slate-500 font-bold">{{ paymentKind === "edc" ? t("posModule.checkout.noteEdc") : t("posModule.checkout.noteWallet") }}</p>
             </div>
 
