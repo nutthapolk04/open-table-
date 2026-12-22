@@ -168,7 +168,7 @@ const confirmCancel = async (reason: string) => {
           :class="flash ? 'border-amber-400 ring-4 ring-amber-300/60 animate-pulse' : 'border-slate-200'"
         >
           <div class="flex items-center gap-4">
-            <div class="w-12 h-12 rounded-2xl bg-indigo-600 text-white flex items-center justify-center shadow-lg">
+            <div class="w-12 h-12 rounded-2xl bg-brand-600 text-white flex items-center justify-center shadow-lg">
               <ClipboardList class="w-6 h-6" aria-hidden="true" />
             </div>
             <div>
@@ -185,7 +185,7 @@ const confirmCancel = async (reason: string) => {
             :aria-pressed="soundOn"
             :aria-label="soundOn ? t('queue.soundOn') : t('queue.soundOff')"
             class="flex items-center gap-2 px-4 py-2 rounded-xl border text-xs font-black transition-colors"
-            :class="soundOn ? 'bg-indigo-50 border-indigo-200 text-indigo-700' : 'bg-slate-100 border-slate-200 text-slate-500'"
+            :class="soundOn ? 'bg-brand-50 border-brand-200 text-brand-700' : 'bg-slate-100 border-slate-200 text-slate-500'"
             @click="toggleSound"
           >
             <Volume2 v-if="soundOn" class="w-4 h-4" aria-hidden="true" />
@@ -223,7 +223,7 @@ const confirmCancel = async (reason: string) => {
                 v-if="g.orders.length > 1"
                 type="button"
                 :disabled="busy"
-                class="px-4 py-2 rounded-xl text-xs font-black bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50 flex items-center gap-2"
+                class="px-4 py-2 rounded-xl text-xs font-black bg-brand-600 text-white hover:bg-brand-700 disabled:opacity-50 flex items-center gap-2"
                 @click="send(g.orders.flatMap(itemIds))"
               >
                 <Send class="w-4 h-4" aria-hidden="true" />{{ t("queue.sendTable") }}
@@ -243,7 +243,7 @@ const confirmCancel = async (reason: string) => {
                   <label class="flex items-center gap-2 text-xs font-bold text-slate-500 cursor-pointer">
                     <input
                       type="checkbox"
-                      class="w-4 h-4 accent-indigo-600"
+                      class="w-4 h-4 accent-brand-600"
                       :checked="itemIds(order).every((id) => selected.has(id))"
                       @change="toggleAllIn(order)"
                     />
@@ -253,8 +253,8 @@ const confirmCancel = async (reason: string) => {
 
                 <ul class="space-y-2 mb-4">
                   <li v-for="item in order.items" :key="item.id">
-                    <label class="flex items-start gap-3 p-3 rounded-2xl border cursor-pointer transition-colors focus-within:ring-2 focus-within:ring-indigo-300" :class="selected.has(item.id) ? 'bg-indigo-50 border-indigo-300' : 'border-slate-100 hover:bg-slate-50'">
-                      <input type="checkbox" class="w-5 h-5 mt-1 accent-indigo-600" :checked="selected.has(item.id)" @change="toggle(item.id)" />
+                    <label class="flex items-start gap-3 p-3 rounded-2xl border cursor-pointer transition-colors focus-within:ring-2 focus-within:ring-brand-300" :class="selected.has(item.id) ? 'bg-brand-50 border-brand-300' : 'border-slate-100 hover:bg-slate-50'">
+                      <input type="checkbox" class="w-5 h-5 mt-1 accent-brand-600" :checked="selected.has(item.id)" @change="toggle(item.id)" />
                       <span class="w-9 h-9 shrink-0 rounded-xl bg-slate-900 text-white font-black flex items-center justify-center">{{ item.quantity }}</span>
                       <span class="flex-1 min-w-0">
                         <span class="block font-bold text-slate-800 leading-tight">{{ item.menu.name }}</span>
@@ -283,7 +283,7 @@ const confirmCancel = async (reason: string) => {
                     v-if="selectedIn(order).length && selectedIn(order).length < order.items.length"
                     type="button"
                     :disabled="busy"
-                    class="px-4 py-2.5 rounded-xl text-xs font-black bg-white text-indigo-700 border border-indigo-300 hover:bg-indigo-50 disabled:opacity-50 flex items-center gap-2"
+                    class="px-4 py-2.5 rounded-xl text-xs font-black bg-white text-brand-700 border border-brand-300 hover:bg-brand-50 disabled:opacity-50 flex items-center gap-2"
                     @click="send(selectedIn(order))"
                   >
                     <Send class="w-4 h-4" aria-hidden="true" />{{ t("queue.sendSelected", { n: selectedIn(order).length }) }}
@@ -291,7 +291,7 @@ const confirmCancel = async (reason: string) => {
                   <button
                     type="button"
                     :disabled="busy"
-                    class="px-5 py-2.5 rounded-xl text-xs font-black bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50 flex items-center gap-2 shadow-md"
+                    class="px-5 py-2.5 rounded-xl text-xs font-black bg-brand-600 text-white hover:bg-brand-700 disabled:opacity-50 flex items-center gap-2 shadow-md"
                     @click="send(itemIds(order))"
                   >
                     <Send class="w-4 h-4" aria-hidden="true" />{{ t("queue.sendAll") }}

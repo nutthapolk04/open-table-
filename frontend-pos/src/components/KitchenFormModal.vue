@@ -90,11 +90,11 @@ onBeforeUnmount(() => {
           <div class="grid grid-cols-2 gap-4">
             <div>
               <label for="kf-name" class="block text-sm font-bold text-slate-700 mb-1">{{ t("kitchenAdmin.settings.form.name") }}</label>
-              <input id="kf-name" ref="nameEl" v-model="name" type="text" maxlength="80" class="w-full border border-slate-300 rounded-xl px-3 py-2.5 font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              <input id="kf-name" ref="nameEl" v-model="name" type="text" maxlength="80" class="w-full border border-slate-300 rounded-xl px-3 py-2.5 font-semibold focus:outline-none focus:ring-2 focus:ring-brand-500" />
             </div>
             <div>
               <label for="kf-name-en" class="block text-sm font-bold text-slate-700 mb-1">{{ t("kitchenAdmin.settings.form.nameEn") }}</label>
-              <input id="kf-name-en" v-model="nameEn" type="text" maxlength="80" class="w-full border border-slate-300 rounded-xl px-3 py-2.5 font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+              <input id="kf-name-en" v-model="nameEn" type="text" maxlength="80" class="w-full border border-slate-300 rounded-xl px-3 py-2.5 font-semibold focus:outline-none focus:ring-2 focus:ring-brand-500" />
             </div>
           </div>
 
@@ -105,9 +105,9 @@ onBeforeUnmount(() => {
                 v-for="m in (['waiter', 'direct'] as const)"
                 :key="m"
                 class="flex items-start gap-3 p-3 rounded-xl border cursor-pointer"
-                :class="serviceMode === m ? 'border-indigo-500 bg-indigo-50' : 'border-slate-200 hover:bg-slate-50'"
+                :class="serviceMode === m ? 'border-brand-500 bg-brand-50' : 'border-slate-200 hover:bg-slate-50'"
               >
-                <input v-model="serviceMode" type="radio" name="kf-mode" :value="m" class="mt-1 accent-indigo-600" />
+                <input v-model="serviceMode" type="radio" name="kf-mode" :value="m" class="mt-1 accent-brand-600" />
                 <span>
                   <span class="block font-bold text-sm text-slate-800">{{ t(`kitchenAdmin.serviceMode.${m}`) }}</span>
                   <span class="block text-xs text-slate-500 mt-0.5">{{ t(`kitchenAdmin.serviceMode.${m}Help`) }}</span>
@@ -119,11 +119,11 @@ onBeforeUnmount(() => {
           <div class="flex items-end gap-4">
             <div>
               <label for="kf-color" class="block text-sm font-bold text-slate-700 mb-1">{{ t("kitchenAdmin.settings.form.color") }}</label>
-              <input id="kf-color" type="color" :value="colorHex ?? '#6366f1'" class="h-10 w-16 rounded-lg border border-slate-300 cursor-pointer" @input="colorHex = ($event.target as HTMLInputElement).value" />
+              <input id="kf-color" type="color" :value="colorHex ?? '#2563eb'" class="h-10 w-16 rounded-lg border border-slate-300 cursor-pointer" @input="colorHex = ($event.target as HTMLInputElement).value" />
             </div>
             <button v-if="colorHex" type="button" class="text-xs font-bold text-slate-500 underline pb-2" @click="colorHex = null">{{ t("kitchenAdmin.settings.form.clearColor") }}</button>
             <label class="ml-auto flex items-center gap-2 text-sm font-bold text-slate-700 pb-2 cursor-pointer">
-              <input v-model="active" type="checkbox" class="w-4 h-4 accent-indigo-600" />
+              <input v-model="active" type="checkbox" class="w-4 h-4 accent-brand-600" />
               {{ t("kitchenAdmin.settings.form.status") }}
             </label>
           </div>
@@ -132,7 +132,7 @@ onBeforeUnmount(() => {
 
           <div class="flex gap-3 pt-1">
             <button type="button" class="flex-1 py-3 rounded-xl bg-slate-100 text-slate-700 font-black hover:bg-slate-200" :disabled="saving" @click="emit('close')">{{ t("kitchenAdmin.settings.form.cancel") }}</button>
-            <button type="submit" class="flex-1 py-3 rounded-xl bg-indigo-600 text-white font-black hover:bg-indigo-700 disabled:opacity-60" :disabled="saving">{{ t("kitchenAdmin.settings.form.save") }}</button>
+            <button type="submit" class="flex-1 py-3 rounded-xl bg-brand-600 text-white font-black hover:bg-brand-700 disabled:opacity-60" :disabled="saving">{{ t("kitchenAdmin.settings.form.save") }}</button>
           </div>
         </form>
       </div>

@@ -86,7 +86,7 @@ const kindLabel = computed(() => t(`bills.kinds.${props.bill.kind}`));
     </div>
 
     <footer class="px-6 py-4 border-t border-slate-100 flex flex-wrap gap-3">
-      <button type="button" class="flex-1 min-w-40 py-2.5 rounded-xl bg-indigo-600 text-white font-black hover:bg-indigo-700 flex items-center justify-center gap-2" @click="emit('reprint')">
+      <button type="button" class="flex-1 min-w-40 py-2.5 rounded-xl bg-brand-600 text-white font-black hover:bg-brand-700 flex items-center justify-center gap-2" @click="emit('reprint')">
         <Printer class="w-4 h-4" aria-hidden="true" />{{ t("bills.receipt.reprint") }}
       </button>
       <button

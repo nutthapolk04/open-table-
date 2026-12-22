@@ -1,12 +1,63 @@
 @import "tailwindcss";
 
-:root {
-  --font-family: "Inter", system-ui, -apple-system, sans-serif;
+/*
+ * Theme tokens — UPOS V3 cashier palette (lib/core/constants/app_colors.dart).
+ * brand-* is the accent blue (#2563EB = brand-600, hover = brand-700, tint = brand-50).
+ */
+@theme {
+  --font-sans: "IBM Plex Sans Thai", "Noto Sans Myanmar", system-ui, -apple-system, "Segoe UI", sans-serif;
+
+  --color-brand-50: #eff6ff;
+  --color-brand-100: #dbeafe;
+  --color-brand-200: #bfdbfe;
+  --color-brand-300: #93c5fd;
+  --color-brand-400: #60a5fa;
+  --color-brand-500: #3b82f6;
+  --color-brand-600: #2563eb;
+  --color-brand-700: #1d4ed8;
+  --color-brand-800: #1e40af;
+  --color-brand-900: #1e3a8a;
+
+  --color-navy: #0d2137;
+  --color-navy-light: #1a3a5c;
+  --color-sidebar: #1a1f36;
+  --color-sidebar-active: #353c55;
+  --color-app: #eff3f8;
+
+  /* Table status colours (manual: ว่าง=green, มีลูกค้า=purple, รอทำความสะอาด=red) */
+  --color-free-50: #f0fdf4;
+  --color-free-200: #bbf7d0;
+  --color-free-600: #16a34a;
+  --color-free-700: #15803d;
+  --color-busy-50: #f5f3ff;
+  --color-busy-200: #ddd6fe;
+  --color-busy-600: #7c3aed;
+  --color-busy-700: #6d28d9;
+  --color-clean-50: #fef2f2;
+  --color-clean-200: #fecaca;
+  --color-clean-600: #dc2626;
+  --color-clean-700: #b91c1c;
+
+  /*
+   * Safety net: files owned by another workstream (e.g. BillSettingsPanel) may still say
+   * indigo-*; map the indigo scale onto the brand blue so the whole app stays consistent.
+   */
+  --color-indigo-50: var(--color-brand-50);
+  --color-indigo-100: var(--color-brand-100);
+  --color-indigo-200: var(--color-brand-200);
+  --color-indigo-300: var(--color-brand-300);
+  --color-indigo-400: var(--color-brand-400);
+  --color-indigo-500: var(--color-brand-500);
+  --color-indigo-600: var(--color-brand-600);
+  --color-indigo-700: var(--color-brand-700);
+  --color-indigo-800: var(--color-brand-800);
+  --color-indigo-900: var(--color-brand-900);
 }
 
 body {
-  font-family: var(--font-family);
-  @apply bg-slate-50 text-slate-900;
+  font-family: var(--font-sans);
+  @apply bg-app text-navy;
+  -webkit-font-smoothing: antialiased;
 }
 
 .card {
@@ -14,7 +65,7 @@ body {
 }
 
 .btn-primary {
-  @apply px-4 py-2 bg-indigo-600 text-white rounded-xl font-medium hover:bg-indigo-700 transition-colors cursor-pointer;
+  @apply px-4 py-2 bg-brand-600 text-white rounded-xl font-medium hover:bg-brand-700 transition-colors cursor-pointer;
 }
 
 .glass {

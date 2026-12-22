@@ -43,7 +43,7 @@ PENDING ──send-kitchen──▶ COOKING ──▶ SENDING (optional) ──�
 | GET | `/kitchen/items` | `?kitchenId=<id>\|none&printed=true\|false` | kitchen |
 | GET/POST | `/kitchens` | `{ name, nameEn?, serviceMode: waiter\|direct, colorHex? }` (code `KIT-0001`… assigned) | settings |
 | PATCH | `/kitchens/:id`, `/menus/:id/kitchen` | kitchen fields / `{ kitchenId \| null }` | settings |
-| GET/PATCH | `/settings` | `serviceChargeEnabled, serviceChargeRate, vatEnabled, vatRate, edcEnabled, walletEnabled` (rates in %) | POS |
+| GET/PATCH | `/settings` | `serviceChargeEnabled, serviceChargeRate, vatEnabled, vatRate, edcEnabled, walletEnabled` (rates in %), receipt `shopName, branchName, posId, taxId, address, phone, receiptFooter` | POS |
 | GET | `/sessions/:id/bill` | `?discount&discountRate&withSessionIds=a,b` → bill + `paymentKinds` + `pendingPayment` | POS, table |
 | POST | `/sessions/:id/checkout` | `{ kind: qr\|cash\|wallet\|edc, received?, discount?, discountRate?, withSessionIds?, force? }` | POS |
 | POST | `/bills/:id/confirm`, `/bills/:id/cancel-payment` | QR paid ("รับเงินสำเร็จ") / customer did not scan | POS |

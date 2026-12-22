@@ -160,10 +160,10 @@ const tabs: { key: KitchenFilter; label: string }[] = [
 </script>
 
 <template>
-  <div class="min-h-screen bg-[#F8FAFC] text-slate-900 font-sans">
+  <div class="min-h-screen bg-app text-slate-900 font-sans">
     <header class="border-b border-slate-200 bg-white/80 backdrop-blur px-6 py-4 flex flex-wrap items-center gap-x-6 gap-y-3 sticky top-0 z-40">
       <div class="flex items-center gap-4">
-        <div class="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-600 to-violet-700 flex items-center justify-center shadow-lg shadow-indigo-200">
+        <div class="w-12 h-12 rounded-2xl bg-gradient-to-br from-brand-600 to-brand-700 flex items-center justify-center shadow-lg shadow-brand-200">
           <ChefHat class="w-6 h-6 text-white" aria-hidden="true" />
         </div>
         <div>
@@ -180,7 +180,7 @@ const tabs: { key: KitchenFilter; label: string }[] = [
         <select
           id="kitchen-select"
           :value="store.selectedKitchenId"
-          class="bg-white border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+          class="bg-white border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500"
           @change="onKitchenChange"
         >
           <option value="all">{{ t("kitchenAdmin.allKitchens") }}</option>
@@ -197,7 +197,7 @@ const tabs: { key: KitchenFilter; label: string }[] = [
           type="button"
           :aria-pressed="filter === tab.key"
           class="px-4 py-2 rounded-xl text-sm font-black transition-all"
-          :class="filter === tab.key ? 'bg-white text-indigo-600 shadow' : 'text-slate-500 hover:text-slate-800'"
+          :class="filter === tab.key ? 'bg-white text-brand-600 shadow' : 'text-slate-500 hover:text-slate-800'"
           @click="filter = tab.key"
         >
           {{ t(tab.label) }} ({{ counts[tab.key] }})
@@ -206,7 +206,7 @@ const tabs: { key: KitchenFilter; label: string }[] = [
 
       <div class="ml-auto max-w-md">
         <label class="flex items-center gap-2 text-sm font-bold text-slate-700 cursor-pointer">
-          <input type="checkbox" class="w-4 h-4 accent-indigo-600" :checked="store.autoPrint" aria-describedby="auto-print-hint" @change="onAutoToggle" />
+          <input type="checkbox" class="w-4 h-4 accent-brand-600" :checked="store.autoPrint" aria-describedby="auto-print-hint" @change="onAutoToggle" />
           {{ t("kitchenAdmin.autoPrint") }}
         </label>
         <p id="auto-print-hint" class="text-[11px] text-slate-500 leading-snug mt-0.5">
@@ -233,7 +233,7 @@ const tabs: { key: KitchenFilter; label: string }[] = [
         />
       </div>
       <div v-else class="py-32 flex flex-col items-center justify-center text-slate-400 bg-white/60 rounded-3xl border-4 border-dashed border-slate-200">
-        <ChefHat class="w-16 h-16 text-indigo-500 mb-4" aria-hidden="true" />
+        <ChefHat class="w-16 h-16 text-brand-500 mb-4" aria-hidden="true" />
         <h2 class="text-2xl font-black text-slate-400">{{ t("kitchenAdmin.empty") }}</h2>
         <p class="text-sm mt-2 font-semibold">{{ t("kitchenAdmin.emptyHint") }}</p>
       </div>

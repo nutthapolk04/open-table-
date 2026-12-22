@@ -194,6 +194,14 @@ model Setting {
   vatRate              Float    @default(7)  // percent
   edcEnabled           Boolean  @default(true)
   walletEnabled        Boolean  @default(false)
+  // Receipt header / footer (UPOS receipt: shop, branch, POS ID, tax id)
+  shopName             String   @default("OPEN TABLE")
+  branchName           String   @default("")
+  posId                String   @default("POS-01")
+  taxId                String   @default("")
+  address              String   @default("")
+  phone                String   @default("")
+  receiptFooter        String   @default("ขอบคุณที่ใช้บริการ / Thank you")
   updatedAt            DateTime @updatedAt
 }
 

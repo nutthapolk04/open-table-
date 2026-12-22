@@ -4,6 +4,7 @@ const { loadSettings } = require('../services/settings');
 
 const BOOLEAN_FIELDS = ['serviceChargeEnabled', 'vatEnabled', 'edcEnabled', 'walletEnabled'];
 const RATE_FIELDS = ['serviceChargeRate', 'vatRate'];
+const TEXT_FIELDS = { shopName: 80, branchName: 80, posId: 30, taxId: 20, address: 200, phone: 30, receiptFooter: 200 };
 
 // GET /settings - branch bill settings and enabled payment kinds.
 exports.getSettings = async (req, res) => {
@@ -31,6 +32,12 @@ exports.updateSettings = async (req, res) => {
             if (!Number.isFinite(n) || n < 0 || n > 100) throw new OrderingError('INVALID_SETTING', `${f} must be a percent from 0 to 100`);
             data[f] = n;
         }
+        for (const [f, max] of Object.entries(TEXT_FIELDS)) {
+            if (body[f] === undefined) continue;
+            if (typeof body[f] !== 'string' || body[f].length > max) throw new OrderingError('INVALID_SETTING', `${f} must be text up to ${max} characters`);
+            data[f] = body[f].trim();
+        }
+        if (data.shopName === '') throw new OrderingError('INVALID_SETTING', 'shopName cannot be empty');
         const row = await prisma.setting.upsert({ where: { id: 'default' }, create: { id: 'default', ...data }, update: data });
         req.app.get('io').emit('settings:updated', row);
         res.json(row);

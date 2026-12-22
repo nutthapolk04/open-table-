@@ -68,7 +68,7 @@ export interface CartItem {
 export interface Table {
   id: string;
   number: string;
-  status: "FREE" | "OCCUPIED" | "CHECKING_BILL" | "CLEANING";
+  status: "FREE" | "OCCUPIED" | "CLEANING";
   zone: string;
   time?: string;
   pax?: number;

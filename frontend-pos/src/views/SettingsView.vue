@@ -52,7 +52,7 @@ const showNotification = (msg: string, type: 'success' | 'error' | 'warning' = '
 const zoneName = ref('');
 const addZone = async () => {
     if (!zoneName.value) {
-        showNotification('กรุณาใส่ชื่อโซน', 'warning');
+        showNotification(t('settings.zoneNameRequired'), 'warning');
         return;
     }
     try {
@@ -63,7 +63,7 @@ const addZone = async () => {
         await fetchData();
     } catch (err: any) {
         console.error('Failed to create zone:', err);
-        showNotification('ไม่สามารถสร้างโซนได้: ' + (err?.response?.data?.error || err.message), 'error');
+        showNotification(t('settings.zoneCreateFailed') + ': ' + (err?.response?.data?.error || err.message), 'error');
     }
 };
 
@@ -71,7 +71,7 @@ const tableName = ref('');
 const tableZoneId = ref('');
 const addTable = async () => {
     if (!tableName.value || !tableZoneId.value) {
-        showNotification('กรุณาใส่หมายเลขโต๊ะและเลือกโซน', 'warning');
+        showNotification(t('settings.tableRequired'), 'warning');
         return;
     }
     try {
@@ -82,7 +82,7 @@ const addTable = async () => {
         await fetchData();
     } catch (err: any) {
         console.error('Failed to create table:', err);
-        showNotification('ไม่สามารถสร้างโต๊ะได้: ' + (err?.response?.data?.error || err.message), 'error');
+        showNotification(t('settings.tableCreateFailed') + ': ' + (err?.response?.data?.error || err.message), 'error');
     }
 };
 
@@ -107,14 +107,14 @@ const selectTab = (tab: any) => activeTab.value = tab;
 </script>
 
 <template>
-  <div class="flex-1 flex flex-col overflow-hidden bg-slate-50 font-sans">
+  <div class="flex-1 flex flex-col overflow-hidden bg-app font-sans">
     <!-- Navbar -->
     <div class="h-16 bg-white border-b border-slate-200 px-8 flex items-center justify-between shrink-0 shadow-sm z-20">
       <div class="flex items-center space-x-3">
-        <div class="p-2 bg-indigo-600 rounded-lg shadow-lg shadow-indigo-200">
+        <div class="p-2 bg-brand-600 rounded-lg shadow-lg shadow-brand-200">
           <Settings class="w-5 h-5 text-white" />
         </div>
-        <h2 class="text-xl font-black text-slate-800 tracking-tight uppercase">System Settings</h2>
+        <h2 class="text-xl font-bold text-slate-800 tracking-tight ">{{ t('settings.title') }}</h2>
       </div>
     </div>
 
@@ -123,36 +123,36 @@ const selectTab = (tab: any) => activeTab.value = tab;
       <aside class="w-72 bg-white border-r border-slate-200 p-6 flex flex-col space-y-2 shrink-0">
         <button 
           @click="selectTab('zones')"
-          :class="activeTab === 'zones' ? 'bg-indigo-50 text-indigo-600' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'"
+          :class="activeTab === 'zones' ? 'bg-brand-50 text-brand-600' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'"
           class="flex items-center space-x-3 px-4 py-3 rounded-xl transition-all font-bold text-sm tracking-wide"
         >
           <TableIcon class="w-5 h-5" />
-          <span>Zones & Tables</span>
+          <span>{{ t('settings.tabZones') }}</span>
           <ChevronRight v-if="activeTab === 'zones'" class="ml-auto w-4 h-4" />
         </button>
         <button 
           @click="selectTab('tiers')"
-          :class="activeTab === 'tiers' ? 'bg-indigo-50 text-indigo-600' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'"
+          :class="activeTab === 'tiers' ? 'bg-brand-50 text-brand-600' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'"
           class="flex items-center space-x-3 px-4 py-3 rounded-xl transition-all font-bold text-sm tracking-wide"
         >
           <Clock class="w-5 h-5" />
-          <span>Buffet Tiers</span>
+          <span>{{ t('settings.tabTiers') }}</span>
           <ChevronRight v-if="activeTab === 'tiers'" class="ml-auto w-4 h-4" />
         </button>
         <button 
           @click="selectTab('menu')"
-          :class="activeTab === 'menu' ? 'bg-indigo-50 text-indigo-600' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'"
+          :class="activeTab === 'menu' ? 'bg-brand-50 text-brand-600' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'"
           class="flex items-center space-x-3 px-4 py-3 rounded-xl transition-all font-bold text-sm tracking-wide"
         >
           <MenuIcon class="w-5 h-5" />
-          <span>Menu & Categories</span>
+          <span>{{ t('settings.tabMenu') }}</span>
           <ChevronRight v-if="activeTab === 'menu'" class="ml-auto w-4 h-4" />
         </button>
         <button
           type="button"
           @click="selectTab('kitchens')"
           :aria-current="activeTab === 'kitchens' ? 'page' : undefined"
-          :class="activeTab === 'kitchens' ? 'bg-indigo-50 text-indigo-600' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'"
+          :class="activeTab === 'kitchens' ? 'bg-brand-50 text-brand-600' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'"
           class="flex items-center space-x-3 px-4 py-3 rounded-xl transition-all font-bold text-sm tracking-wide"
         >
           <ChefHat class="w-5 h-5" aria-hidden="true" />
@@ -163,7 +163,7 @@ const selectTab = (tab: any) => activeTab.value = tab;
           type="button"
           @click="selectTab('bill')"
           :aria-current="activeTab === 'bill' ? 'page' : undefined"
-          :class="activeTab === 'bill' ? 'bg-indigo-50 text-indigo-600' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'"
+          :class="activeTab === 'bill' ? 'bg-brand-50 text-brand-600' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'"
           class="flex items-center space-x-3 px-4 py-3 rounded-xl transition-all font-bold text-sm tracking-wide"
         >
           <Receipt class="w-5 h-5" aria-hidden="true" />
@@ -179,16 +179,16 @@ const selectTab = (tab: any) => activeTab.value = tab;
           <section>
             <div class="flex justify-between items-center mb-8">
               <div>
-                <h3 class="text-2xl font-black text-slate-800 italic">Zones</h3>
-                <p class="text-sm text-slate-500 mt-1 font-medium italic">Create and manage your dining floor zones.</p>
+                <h3 class="text-2xl font-bold text-slate-800">{{ t('settings.zonesTitle') }}</h3>
+                <p class="text-sm text-slate-500 mt-1 font-medium">{{ t('settings.zonesHint') }}</p>
               </div>
             </div>
             <div class="flex flex-col space-y-4">
               <div class="flex space-x-3 bg-white p-4 rounded-2xl border border-slate-200">
-                <input v-model="zoneName" placeholder="New Zone Name..." class="flex-1 bg-slate-50 border border-slate-100 rounded-xl px-4 py-3 outline-none focus:bg-white focus:ring-2 focus:ring-indigo-500 transition-all font-bold text-slate-700" />
-                <button @click="addZone" class="bg-indigo-600 text-white h-14 px-8 rounded-xl font-bold shadow-lg shadow-indigo-100 active:scale-95 transition-all flex items-center">
+                <input v-model="zoneName" :placeholder="t('settings.newZonePlaceholder')" class="flex-1 bg-slate-50 border border-slate-100 rounded-xl px-4 py-3 outline-none focus:bg-white focus:ring-2 focus:ring-brand-500 transition-all font-bold text-slate-700" />
+                <button @click="addZone" class="bg-brand-600 text-white h-14 px-8 rounded-xl font-bold shadow-lg shadow-brand-100 active:scale-95 transition-all flex items-center">
                   <Plus class="w-5 h-5 mr-2" />
-                  <span>Create Zone</span>
+                  <span>{{ t('settings.createZone') }}</span>
                 </button>
               </div>
             </div>
@@ -196,14 +196,14 @@ const selectTab = (tab: any) => activeTab.value = tab;
             <div class="mt-8 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
               <div v-for="zone in store.zones" :key="zone.id" class="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm relative overflow-hidden group">
                  <div class="absolute top-0 right-0 p-4 opacity-0 group-hover:opacity-100 transition-opacity">
-                    <button class="p-2 text-slate-400 hover:text-red-500 bg-slate-50 rounded-lg"><Trash2 class="w-4 h-4" /></button>
+                    <button type="button" :aria-label="t('settings.delete')" class="p-2 text-slate-500 hover:text-red-600 bg-slate-50 rounded-lg"><Trash2 class="w-4 h-4" /></button>
                  </div>
                  <div class="flex items-center space-x-4">
-                    <div class="w-12 h-12 bg-indigo-50 rounded-2xl flex items-center justify-center">
-                       <Layers class="w-6 h-6 text-indigo-600" />
+                    <div class="w-12 h-12 bg-brand-50 rounded-2xl flex items-center justify-center">
+                       <Layers class="w-6 h-6 text-brand-600" />
                     </div>
                     <div>
-                        <h4 class="font-black text-slate-800 text-lg uppercase">{{ zone.name }}</h4>
+                        <h4 class="font-bold text-slate-800 text-lg ">{{ zone.name }}</h4>
                     </div>
                  </div>
               </div>
@@ -213,20 +213,20 @@ const selectTab = (tab: any) => activeTab.value = tab;
           <section>
             <div class="flex justify-between items-center mb-8">
               <div>
-                <h3 class="text-2xl font-black text-slate-800 italic">Tables</h3>
-                <p class="text-sm text-slate-500 mt-1 font-medium italic">Assign tables to your dining zones.</p>
+                <h3 class="text-2xl font-bold text-slate-800">{{ t('settings.tablesTitle') }}</h3>
+                <p class="text-sm text-slate-500 mt-1 font-medium">{{ t('settings.tablesHint') }}</p>
               </div>
             </div>
             <div class="flex flex-col space-y-4">
               <div class="flex space-x-3 bg-white p-4 rounded-2xl border border-slate-200">
-                <input v-model="tableName" placeholder="Table Number (e.g. A25)..." class="flex-1 bg-slate-50 border border-slate-100 rounded-xl px-4 py-3 outline-none focus:bg-white focus:ring-2 focus:ring-indigo-500 transition-all font-bold text-slate-700" />
+                <input v-model="tableName" :placeholder="t('settings.tablePlaceholder')" class="flex-1 bg-slate-50 border border-slate-100 rounded-xl px-4 py-3 outline-none focus:bg-white focus:ring-2 focus:ring-brand-500 transition-all font-bold text-slate-700" />
                 <select v-model="tableZoneId" class="w-64 bg-slate-50 border border-slate-100 rounded-xl px-4 py-3 outline-none focus:bg-white font-bold text-slate-700">
-                   <option value="" disabled>Select Zone</option>
+                   <option value="" disabled>{{ t('settings.selectZone') }}</option>
                    <option v-for="z in store.zones" :key="z.id" :value="z.id">{{ z.name }}</option>
                 </select>
-                <button @click="addTable" class="bg-indigo-600 text-white h-14 px-8 rounded-xl font-bold shadow-lg shadow-indigo-100 active:scale-95 transition-all flex items-center">
+                <button @click="addTable" class="bg-brand-600 text-white h-14 px-8 rounded-xl font-bold shadow-lg shadow-brand-100 active:scale-95 transition-all flex items-center">
                   <Plus class="w-5 h-5 mr-2" />
-                  <span>Add Table</span>
+                  <span>{{ t('settings.addTable') }}</span>
                 </button>
               </div>
             </div>
@@ -238,40 +238,40 @@ const selectTab = (tab: any) => activeTab.value = tab;
           <section>
             <div class="flex justify-between items-center mb-8 border-b border-slate-200 pb-8">
               <div>
-                <h3 class="text-3xl font-black text-slate-800 uppercase tracking-tighter italic">Buffet Tiers</h3>
-                <p class="text-sm text-slate-500 mt-1 font-medium italic italic">Configure pricing packages and time limits.</p>
+                <h3 class="text-3xl font-bold text-slate-800">{{ t('settings.tiersTitle') }}</h3>
+                <p class="text-sm text-slate-500 mt-1 font-medium ">{{ t('settings.tiersHint') }}</p>
               </div>
             </div>
             <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-8">
                <div v-for="tier in store.tiers" :key="tier.id" class="bg-white p-8 rounded-[40px] border border-slate-200 shadow-xl relative overflow-hidden group">
                   <div class="absolute top-0 right-0 p-6 opacity-0 group-hover:opacity-100 transition-opacity">
-                    <button class="p-3 text-slate-400 hover:text-red-500 bg-slate-50 rounded-2xl"><Trash2 class="w-5 h-5" /></button>
+                    <button type="button" :aria-label="t('settings.delete')" class="p-3 text-slate-500 hover:text-red-600 bg-slate-50 rounded-2xl"><Trash2 class="w-5 h-5" /></button>
                  </div>
-                 <h4 class="text-2xl font-black text-slate-800 uppercase">{{ tier.name }}</h4>
+                 <h4 class="text-2xl font-bold text-slate-800 ">{{ tier.name }}</h4>
                  <div class="mt-6 flex items-baseline">
-                    <span class="text-4xl font-black text-indigo-600">฿{{ tier.price }}</span>
-                    <span class="text-slate-400 font-bold ml-2 text-sm italic">per pax</span>
+                    <span class="text-4xl font-bold text-brand-600">฿{{ tier.price }}</span>
+                    <span class="text-slate-400 font-bold ml-2 text-sm">{{ t('settings.perPax') }}</span>
                  </div>
                  <div class="mt-8 flex items-center space-x-6">
                     <div class="flex items-center text-slate-600 font-bold text-sm">
                        <Clock class="w-4 h-4 mr-2 opacity-50" />
-                       {{ tier.duration }} min
+                       {{ t('settings.minutes', { n: tier.duration }) }}
                     </div>
                  </div>
                </div>
                
                <div class="bg-slate-100/50 border-4 border-dashed border-slate-200 rounded-[40px] flex flex-col items-center justify-center p-12 hover:bg-slate-100/80 transition-all cursor-pointer group active:scale-95 shadow-inner">
                   <div class="w-16 h-16 bg-white rounded-3xl flex items-center justify-center shadow-lg mb-4 transform group-hover:rotate-12 transition-transform">
-                     <Plus class="w-8 h-8 text-indigo-600" />
+                     <Plus class="w-8 h-8 text-brand-600" />
                   </div>
-                  <span class="font-black text-slate-400 uppercase tracking-widest text-xs">Create New Tier</span>
+                  <span class="font-bold text-slate-400   text-xs">{{ t('settings.createTier') }}</span>
                </div>
             </div>
           </section>
         </div>
 
         <div v-if="activeTab === 'menu'" class="space-y-12 animate-in fade-in slide-in-from-bottom-2 duration-300">
-            <h2 class="text-4xl font-black text-slate-800 opacity-20 uppercase tracking-[0.2em] py-24 text-center">Menu Editor Under Construction</h2>
+            <h2 class="text-4xl font-bold text-slate-800 opacity-20  tracking-[0.2em] py-24 text-center">{{ t('settings.menuSoon') }}</h2>
         </div>
 
         <KitchenSettingsPanel v-if="activeTab === 'kitchens'" />
@@ -292,14 +292,14 @@ const selectTab = (tab: any) => activeTab.value = tab;
                 ]">
                     <component :is="notification.type === 'success' ? Check : (notification.type === 'error' ? Bell : Info)" class="w-10 h-10" />
                 </div>
-                <h3 class="text-xl font-black text-slate-800 tracking-tighter uppercase italic mb-2">
-                    {{ notification.type === 'error' ? 'เกิดข้อผิดพลาด' : notification.type === 'success' ? 'สำเร็จ' : 'แจ้งเตือน' }}
+                <h3 class="text-xl font-bold text-slate-800 tracking-tighter  mb-2">
+                    {{ notification.type === 'error' ? t('common.errorTitle') : notification.type === 'success' ? t('common.successTitle') : t('common.noticeTitle') }}
                 </h3>
                 <p class="text-slate-500 font-bold text-sm leading-relaxed mb-8">
                     {{ notification.message }}
                 </p>
-                <button @click="notification.show = false" class="w-full h-16 bg-slate-900 hover:bg-black text-white rounded-3xl font-black uppercase tracking-widest text-xs shadow-xl transition-all">
-                    ตกลง
+                <button @click="notification.show = false" class="w-full h-16 bg-slate-900 hover:bg-black text-white rounded-3xl font-bold   text-xs shadow-xl transition-all">
+                    {{ t('common.ok') }}
                 </button>
             </div>
         </div>

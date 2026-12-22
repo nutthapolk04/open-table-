@@ -7,6 +7,8 @@ import { usePosStore } from "../stores/pos";
 import type { Bill, BillRecord, CheckoutResult, PaymentKind, Table } from "../stores/pos";
 import { PosApiError } from "../utils/api-error";
 import { useErrorText } from "../composables/useErrorText";
+import ReceiptSlip from "./ReceiptSlip.vue";
+import { fromCheckout, receiptSettings, loadReceiptSettings } from "../utils/receipt";
 
 const store = usePosStore();
 const { t } = useI18n();
@@ -254,7 +256,11 @@ const cancelQr = async (afterChange = false) => {
   isProcessing.value = false;
 };
 
-const handlePrint = () => window.print();
+const handlePrint = async () => {
+  await loadReceiptSettings();
+  await nextTick();
+  window.print();
+};
 const close = () => emit("update:modelValue", false);
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -320,7 +326,7 @@ const qrValue = computed(() => (qrBill.value ? `OPENTABLE-DEMO-QR|${qrBill.value
             <div v-if="!bill" class="py-12 text-center text-slate-400 text-sm font-bold" aria-live="polite">{{ t("posModule.checkout.loadingBill") }}</div>
             <div v-else class="bg-slate-50 border border-slate-100 rounded-2xl p-6" :class="billLoading ? 'opacity-70' : ''">
               <div class="flex items-center space-x-2 mb-4">
-                <div class="w-8 h-8 rounded-lg bg-indigo-100 flex items-center justify-center text-indigo-600"><Receipt class="w-4 h-4" aria-hidden="true" /></div>
+                <div class="w-8 h-8 rounded-lg bg-brand-100 flex items-center justify-center text-brand-600"><Receipt class="w-4 h-4" aria-hidden="true" /></div>
                 <h4 class="font-bold text-slate-800 uppercase text-xs tracking-wider">{{ t("posModule.checkout.summary") }}</h4>
               </div>
 
@@ -344,7 +350,7 @@ const qrValue = computed(() => (qrBill.value ? `OPENTABLE-DEMO-QR|${qrBill.value
                 </div>
 
                 <div v-for="item in paidItems" :key="`${item.menuId}-${item.unitPrice}`" class="flex justify-between items-center">
-                  <span class="text-slate-600 font-medium"><span class="text-indigo-600 font-bold mr-2">{{ item.quantity }}x</span>{{ item.name }}<span v-if="bill.buffetCharge > 0" class="ml-2 text-[10px] font-black text-amber-600">{{ t("posModule.checkout.paidExtra") }}</span></span>
+                  <span class="text-slate-600 font-medium"><span class="text-brand-600 font-bold mr-2">{{ item.quantity }}x</span>{{ item.name }}<span v-if="bill.buffetCharge > 0" class="ml-2 text-[10px] font-black text-amber-600">{{ t("posModule.checkout.paidExtra") }}</span></span>
                   <span class="font-bold text-slate-800">฿{{ baht(item.total) }}</span>
                 </div>
               </div>
@@ -371,7 +377,7 @@ const qrValue = computed(() => (qrBill.value ? `OPENTABLE-DEMO-QR|${qrBill.value
 
                 <div class="pt-4 flex justify-between items-end">
                   <span class="text-base font-black text-slate-400 uppercase tracking-[0.2em]">{{ t("posModule.checkout.total") }}</span>
-                  <span class="text-4xl font-black text-indigo-600" aria-live="polite">฿{{ baht(bill.total) }}</span>
+                  <span class="text-4xl font-black text-brand-600" aria-live="polite">฿{{ baht(bill.total) }}</span>
                 </div>
               </div>
             </div>
@@ -381,7 +387,7 @@ const qrValue = computed(() => (qrBill.value ? `OPENTABLE-DEMO-QR|${qrBill.value
           <div v-else-if="step === 'payment'" class="space-y-8">
             <p v-if="kinds.length === 0" class="text-sm font-bold text-slate-500">{{ t("posModule.checkout.noKinds") }}</p>
             <div v-else class="grid grid-cols-2 sm:grid-cols-4 gap-3" role="radiogroup" :aria-label="t('posModule.checkout.paymentMethod')">
-              <button v-for="k in kinds" :key="k" type="button" role="radio" :aria-checked="paymentKind === k" class="flex flex-col items-center justify-center p-4 border-2 rounded-2xl transition-all group" :class="paymentKind === k ? 'bg-indigo-600 border-indigo-600 text-white shadow-lg' : 'bg-white border-slate-100 text-slate-400 hover:border-slate-200'" @click="paymentKind = k">
+              <button v-for="k in kinds" :key="k" type="button" role="radio" :aria-checked="paymentKind === k" class="flex flex-col items-center justify-center p-4 border-2 rounded-2xl transition-all group" :class="paymentKind === k ? 'bg-brand-600 border-brand-600 text-white shadow-lg' : 'bg-white border-slate-100 text-slate-400 hover:border-slate-200'" @click="paymentKind = k">
                 <component :is="kindIcons[k]" class="w-7 h-7 mb-2" aria-hidden="true" />
                 <span class="text-[11px] font-black uppercase tracking-wider">{{ t(`posModule.checkout.kind.${k}`) }}</span>
               </button>
@@ -389,7 +395,7 @@ const qrValue = computed(() => (qrBill.value ? `OPENTABLE-DEMO-QR|${qrBill.value
 
             <div class="flex justify-between items-end">
               <span class="text-sm font-black text-slate-400 uppercase tracking-widest">{{ t("posModule.checkout.total") }}</span>
-              <span class="text-3xl font-black text-indigo-600">฿{{ baht(total) }}</span>
+              <span class="text-3xl font-black text-brand-600">฿{{ baht(total) }}</span>
             </div>
 
             <div v-if="paymentKind === 'cash'" class="bg-emerald-50 border border-emerald-100 rounded-2xl p-8 space-y-6">
@@ -424,13 +430,13 @@ const qrValue = computed(() => (qrBill.value ? `OPENTABLE-DEMO-QR|${qrBill.value
 
           <!-- Step 2b: QR waiting for the customer to scan -->
           <div v-else-if="step === 'qr' && qrBill" class="text-center flex flex-col items-center" data-test="qr-waiting">
-            <p class="flex items-center gap-2 text-lg font-black text-indigo-700" role="status"><Loader2 class="w-5 h-5 animate-spin" aria-hidden="true" />{{ t("posModule.checkout.qrWaiting") }}</p>
+            <p class="flex items-center gap-2 text-lg font-black text-brand-700" role="status"><Loader2 class="w-5 h-5 animate-spin" aria-hidden="true" />{{ t("posModule.checkout.qrWaiting") }}</p>
             <div class="my-5 p-4 bg-white border-2 border-slate-100 rounded-2xl shadow-sm" role="img" :aria-label="t('posModule.checkout.qrPlaceholder')">
               <qrcode-vue :value="qrValue" :size="176" level="M" render-as="svg" />
             </div>
             <p class="text-[11px] text-slate-400 mb-5">{{ t("posModule.checkout.qrPlaceholder") }}</p>
             <p class="text-xs font-black text-slate-400 uppercase tracking-widest">{{ t("posModule.checkout.qrAmount") }}</p>
-            <p class="text-5xl font-black text-indigo-600 mb-1" data-test="qr-amount">฿{{ baht(qrBill.total) }}</p>
+            <p class="text-5xl font-black text-brand-600 mb-1" data-test="qr-amount">฿{{ baht(qrBill.total) }}</p>
             <p class="text-xs font-mono text-slate-400 mb-4">{{ qrBill.billNo }}</p>
             <p class="text-xs text-slate-500 mb-2">{{ t("posModule.checkout.qrHint") }}</p>
             <div v-if="qrChanged" role="alert" class="w-full mt-3 p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-sm font-bold">
@@ -472,7 +478,7 @@ const qrValue = computed(() => (qrBill.value ? `OPENTABLE-DEMO-QR|${qrBill.value
           <button type="button" class="text-sm font-bold text-slate-400 hover:text-slate-600 px-4 py-2 transition-colors uppercase tracking-widest" @click="step === 'payment' ? (step = 'bill') : close()">
             {{ step === "payment" ? t("common.back") : t("posModule.checkout.cancel") }}
           </button>
-          <button type="button" :disabled="isProcessing || !bill || billLoading || (step === 'bill' && kinds.length === 0) || (step === 'payment' && (cashShort || kinds.length === 0))" class="px-8 py-3 bg-indigo-600 text-white rounded-2xl font-black text-base flex items-center justify-center transition-all shadow-xl shadow-indigo-100 disabled:opacity-50 disabled:shadow-none hover:bg-indigo-700 group active:scale-95" @click="nextStep">
+          <button type="button" :disabled="isProcessing || !bill || billLoading || (step === 'bill' && kinds.length === 0) || (step === 'payment' && (cashShort || kinds.length === 0))" class="px-8 py-3 bg-brand-600 text-white rounded-2xl font-black text-base flex items-center justify-center transition-all shadow-xl shadow-brand-100 disabled:opacity-50 disabled:shadow-none hover:bg-brand-700 group active:scale-95" @click="nextStep">
             <span v-if="isProcessing" class="animate-spin w-5 h-5 border-2 border-white/20 border-t-white rounded-full mr-2"></span>
             <span>{{ step === "bill" ? t("posModule.checkout.next") : t("posModule.checkout.pay") }}</span>
             <ChevronRight class="ml-2 w-5 h-5 group-hover:translate-x-1 transition-transform" aria-hidden="true" />
@@ -481,57 +487,8 @@ const qrValue = computed(() => (qrBill.value ? `OPENTABLE-DEMO-QR|${qrBill.value
       </div>
     </div>
 
-    <!-- Printable receipt, fed from the server bill (layout is handled separately) -->
-    <div v-if="receipt && result" class="receipt-print-area hidden print:block">
-      <div class="receipt-container text-[12px] leading-tight font-mono p-4 max-w-[80mm] mx-auto text-black">
-        <div class="text-center mb-4">
-          <h2 class="text-xl font-black uppercase mb-1">OPEN TABLE</h2>
-          <p class="text-[10px] mb-2 opacity-70 italic font-sans">Premium Buffet Experience</p>
-          <div class="border-y border-dashed border-black py-1 my-2 flex justify-between text-[10px]">
-            <span>Date: {{ formatDate(new Date(result.bill.createdAt)) }}</span>
-            <span>Table: {{ receiptTables || table?.number }}</span>
-          </div>
-          <p class="text-[10px]">Bill No: {{ result.bill.billNo }}</p>
-        </div>
-
-        <div class="space-y-1 mb-4">
-          <template v-if="receipt.tables.length > 1">
-            <div v-for="tb in receipt.tables.filter((x) => x.tier)" :key="tb.sessionId" class="flex justify-between">
-              <span class="w-[70%] text-left">{{ tb.number }}: {{ tb.tier?.name }} {{ tb.tier?.price }} x {{ tb.customerCount }}</span>
-              <span class="w-[30%] text-right">{{ baht(tb.buffetCharge) }}</span>
-            </div>
-          </template>
-          <div v-else-if="receipt.mode === 'BUFFET' && receipt.tier" class="flex justify-between">
-            <span class="w-[70%] text-left">{{ receipt.tier.name }} {{ receipt.tier.price }} x {{ receipt.customerCount }}</span>
-            <span class="w-[30%] text-right">{{ baht(receipt.buffetCharge) }}</span>
-          </div>
-          <div v-for="item in receipt.items.filter((i) => !i.isBuffetItem)" :key="`${item.menuId}-${item.unitPrice}`" class="flex justify-between">
-            <span class="w-[70%] text-left">{{ item.quantity }}x {{ item.name }}</span>
-            <span class="w-[30%] text-right">{{ baht(item.total) }}</span>
-          </div>
-        </div>
-
-        <div class="border-t border-dashed border-black pt-2 space-y-1">
-          <div class="flex justify-between"><span>Subtotal:</span><span>{{ baht(receipt.subtotal) }}</span></div>
-          <div v-if="receipt.discount > 0" class="flex justify-between"><span>Discount{{ receipt.discountRate ? ` (${receipt.discountRate}%)` : "" }}:</span><span>-{{ baht(receipt.discount) }}</span></div>
-          <div v-if="receipt.serviceCharge > 0" class="flex justify-between italic"><span>Service Charge ({{ receipt.serviceChargeRate }}%):</span><span>{{ baht(receipt.serviceCharge) }}</span></div>
-          <div v-if="receipt.vat > 0" class="flex justify-between italic"><span>VAT ({{ receipt.vatRate }}%):</span><span>{{ baht(receipt.vat) }}</span></div>
-          <div class="flex justify-between text-lg font-black pt-1 my-1 border-t border-double border-black"><span>GRAND TOTAL:</span><span>฿{{ baht(receipt.total) }}</span></div>
-        </div>
-
-        <div class="mt-4 border-t border-dashed border-black pt-2 space-y-1 text-[10px]">
-          <div class="flex justify-between"><span>Payment Type:</span><span class="uppercase">{{ result.bill.kind }}</span></div>
-          <div v-if="result.bill.kind === 'cash'" class="flex justify-between"><span>Received:</span><span>{{ baht(result.bill.received) }}</span></div>
-          <div v-if="result.bill.kind === 'cash'" class="flex justify-between font-bold"><span>Change:</span><span>{{ baht(result.bill.change) }}</span></div>
-        </div>
-
-        <div class="text-center mt-8 space-y-1 opacity-60">
-          <p class="uppercase text-[10px]">Thank you for your visit!</p>
-          <p class="text-[8px]">Please keep your receipt for reference.</p>
-          <p class="text-[8px] pt-2">Powered by OpenTable POS</p>
-        </div>
-      </div>
-    </div>
+    <!-- Printable receipt (UPOS layout), teleported to <body> and shown only when printing -->
+    <ReceiptSlip v-if="receipt && result" :data="fromCheckout(result, receiptSettings)" print />
   </div>
 </template>
 
@@ -539,12 +496,5 @@ const qrValue = computed(() => (qrBill.value ? `OPENTABLE-DEMO-QR|${qrBill.value
 .hidden-scrollbar::-webkit-scrollbar { display: none; }
 .hidden-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
 
-@media print {
-  body * { visibility: hidden; }
-  .receipt-print-area, .receipt-print-area * { visibility: visible; }
-  .receipt-print-area { position: fixed; left: 0; top: 0; width: 100%; margin: 0; padding: 0; }
-  .receipt-container { padding: 20px; width: 80mm; margin: auto; }
-}
-
-.checkout-modal-root { font-family: "Inter", system-ui, -apple-system, sans-serif; }
+.checkout-modal-root { font-family: var(--font-sans); }
 </style>

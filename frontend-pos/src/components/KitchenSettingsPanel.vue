@@ -81,7 +81,7 @@ const onAssign = async (menuId: string, e: Event) => {
           <h3 id="kitchens-heading" class="text-2xl font-black text-slate-800">{{ t("kitchenAdmin.settings.kitchensTitle") }}</h3>
           <p class="text-sm text-slate-500 mt-1 font-medium">{{ t("kitchenAdmin.settings.kitchensDesc") }}</p>
         </div>
-        <button type="button" class="bg-indigo-600 text-white h-12 px-6 rounded-xl font-bold shadow-lg shadow-indigo-100 hover:bg-indigo-700 flex items-center" @click="openCreate">
+        <button type="button" class="bg-brand-600 text-white h-12 px-6 rounded-xl font-bold shadow-lg shadow-brand-100 hover:bg-brand-700 flex items-center" @click="openCreate">
           <Plus class="w-5 h-5 mr-2" aria-hidden="true" />{{ t("kitchenAdmin.settings.addKitchen") }}
         </button>
       </div>
@@ -94,14 +94,14 @@ const onAssign = async (menuId: string, e: Event) => {
             <h4 class="font-black text-slate-800 text-lg leading-tight">{{ kName(k) }}</h4>
             <p v-if="k.nameEn && locale === 'th'" class="text-xs text-slate-400">{{ k.nameEn }}</p>
             <div class="flex flex-wrap gap-2 mt-2 text-xs font-bold">
-              <span class="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700">{{ t(`kitchenAdmin.serviceMode.${k.serviceMode}`) }}</span>
+              <span class="px-2 py-0.5 rounded-full bg-brand-50 text-brand-700">{{ t(`kitchenAdmin.serviceMode.${k.serviceMode}`) }}</span>
               <span class="px-2 py-0.5 rounded-full" :class="k.status === 'active' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-200 text-slate-600'">
                 {{ k.status === "active" ? t("kitchenAdmin.settings.active") : t("kitchenAdmin.settings.inactive") }}
               </span>
               <span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">{{ t("kitchenAdmin.settings.menusCount", { n: k._count?.menus ?? 0 }) }}</span>
             </div>
           </div>
-          <button type="button" class="p-2 rounded-lg text-slate-500 hover:text-indigo-600 hover:bg-slate-50 flex items-center gap-1 text-sm font-bold" :aria-label="t('kitchenAdmin.settings.editKitchenAria', { name: kName(k) })" @click="openEdit(k)">
+          <button type="button" class="p-2 rounded-lg text-slate-500 hover:text-brand-600 hover:bg-slate-50 flex items-center gap-1 text-sm font-bold" :aria-label="t('kitchenAdmin.settings.editKitchenAria', { name: kName(k) })" @click="openEdit(k)">
             <Pencil class="w-4 h-4" aria-hidden="true" />{{ t("kitchenAdmin.settings.editKitchen") }}
           </button>
         </li>
@@ -128,7 +128,7 @@ const onAssign = async (menuId: string, e: Event) => {
                   <select
                     :value="m.kitchenId ?? ''"
                     :aria-label="t('kitchenAdmin.settings.menuKitchenAria', { name: menuName(m) })"
-                    class="border border-slate-300 rounded-lg px-3 py-1.5 font-semibold bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    class="border border-slate-300 rounded-lg px-3 py-1.5 font-semibold bg-white focus:outline-none focus:ring-2 focus:ring-brand-500"
                     @change="onAssign(m.id, $event)"
                   >
                     <option value="">{{ t("kitchenAdmin.settings.noKitchen") }}</option>

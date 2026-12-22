@@ -7,6 +7,7 @@ import type { Bill, BillStatus } from "../stores/bills";
 import BillStatusChip from "../components/BillStatusChip.vue";
 import BillDetailPanel from "../components/BillDetailPanel.vue";
 import BillReceipt from "../components/BillReceipt.vue";
+import { loadReceiptSettings } from "../utils/receipt";
 import VoidBillModal from "../components/VoidBillModal.vue";
 
 const store = useBillsStore();
@@ -29,6 +30,7 @@ const open = async (b: Bill) => {
 };
 
 const reprint = async () => {
+  await loadReceiptSettings(); // shop name / footer must be loaded before the slip is printed
   printing.value = true;
   await nextTick();
   try {
@@ -46,10 +48,10 @@ onUnmounted(() => store.disconnectSocket());
 </script>
 
 <template>
-  <div class="min-h-screen bg-[#F8FAFC] text-slate-900 font-sans">
+  <div class="min-h-screen bg-app text-slate-900 font-sans">
     <header class="border-b border-slate-200 bg-white px-6 py-4 flex flex-wrap items-center gap-x-6 gap-y-3">
       <div class="flex items-center gap-4">
-        <div class="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-600 to-violet-700 flex items-center justify-center shadow-lg shadow-indigo-200">
+        <div class="w-12 h-12 rounded-2xl bg-gradient-to-br from-brand-600 to-brand-700 flex items-center justify-center shadow-lg shadow-brand-200">
           <Receipt class="w-6 h-6 text-white" aria-hidden="true" />
         </div>
         <div>
@@ -65,7 +67,7 @@ onUnmounted(() => store.disconnectSocket());
             id="bills-date"
             v-model="store.date"
             type="date"
-            class="border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            class="border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-brand-500"
             @change="store.fetchBills()"
           />
         </div>
@@ -74,7 +76,7 @@ onUnmounted(() => store.disconnectSocket());
           <select
             id="bills-status"
             v-model="store.status"
-            class="border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            class="border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold bg-white focus:outline-none focus:ring-2 focus:ring-brand-500"
             @change="store.fetchBills()"
           >
             <option v-for="s in statusOptions" :key="s" :value="s">{{ s ? t(`bills.statuses.${s}`) : t("bills.allStatus") }}</option>
@@ -110,11 +112,11 @@ onUnmounted(() => store.disconnectSocket());
               <tr
                 v-for="b in store.bills"
                 :key="b.id"
-                class="hover:bg-indigo-50/50"
-                :class="store.selected?.id === b.id ? 'bg-indigo-50' : ''"
+                class="hover:bg-brand-50/50"
+                :class="store.selected?.id === b.id ? 'bg-brand-50' : ''"
               >
                 <th scope="row" class="px-4 py-3 font-mono font-bold text-xs">
-                  <button type="button" class="underline-offset-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 rounded" :aria-current="store.selected?.id === b.id" @click="open(b)">
+                  <button type="button" class="underline-offset-2 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 rounded" :aria-current="store.selected?.id === b.id" @click="open(b)">
                     {{ b.billNo }}
                   </button>
                 </th>
