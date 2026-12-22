@@ -256,6 +256,11 @@ const cancelQr = async (afterChange = false) => {
   isProcessing.value = false;
 };
 
+// Load shop name / POS ID / footer as soon as a bill is paid, so the slip is complete before printing.
+watch(result, (r) => {
+  if (r) void loadReceiptSettings();
+});
+
 const handlePrint = async () => {
   await loadReceiptSettings();
   await nextTick();
