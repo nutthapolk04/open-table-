@@ -4,7 +4,7 @@
 import { ref, computed, watch, onMounted, onUnmounted } from "vue";
 import { useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
-import { Monitor, UserPlus, Receipt, Printer, ArrowRightLeft, GitMerge, Users, Sparkles, Minus, Plus, Bell, Info, Check, Library, ClipboardList, Utensils, Timer, Link2, Unlink, DoorClosed, Pencil, QrCode } from "lucide-vue-next";
+import { Monitor, UserPlus, Receipt, Printer, ArrowRightLeft, GitMerge, Users, Sparkles, Minus, Plus, Bell, Info, Check, Library, ClipboardList, Utensils, Timer, Link2, Unlink, DoorClosed, Pencil, QrCode, X } from "lucide-vue-next";
 import QrcodeVue from "qrcode.vue";
 import { usePosStore } from "../stores/pos";
 import CheckoutModal from "../components/CheckoutModal.vue";
@@ -149,6 +149,9 @@ const tablesByZoneAll = computed(() => {
 const orderTotal = computed(() =>
   (activeTable.value?.orders ?? []).reduce((sum, line) => sum + line.total, 0),
 );
+const MAX_SUMMARY_LINES = 5;
+const visibleOrders = computed(() => (activeTable.value?.orders ?? []).slice(0, MAX_SUMMARY_LINES));
+const hiddenOrderCount = computed(() => Math.max(0, (activeTable.value?.orders?.length ?? 0) - MAX_SUMMARY_LINES));
 const remaining = computed(() => (activeTable.value ? remainingMsFor(activeTable.value, now.value) : null));
 
 const tablesByZone = computed(() => {
@@ -344,7 +347,7 @@ const cleanTable = async () => {
   <div class="h-full">
     <!-- single root: a fragment root cannot be animated by <transition mode="out-in"> in App.vue (leave never ends -> blank page) -->
     <div class="h-full flex" style="overflow: hidden;">
-      <div class="flex-1 p-6 overflow-y-auto hidden-scrollbar">
+      <div class="flex-1 min-w-0 p-6 overflow-y-auto hidden-scrollbar">
         <div class="flex justify-between items-center mb-8">
           <div>
             <h2 class="text-2xl font-bold text-navy">{{ t("posModule.tableOverview") }}</h2>
@@ -432,88 +435,76 @@ const cleanTable = async () => {
           </div>
         </div>
       </div>
-      <aside class="w-96 bg-white border-l border-slate-200 shadow-2xl" style="display: flex; flex-direction: column; flex-shrink: 0; overflow: hidden;">
-        <div v-if="!activeTable" class="flex-1 flex flex-col items-center justify-center p-12 text-center text-slate-400">
-          <div class="w-20 h-20 bg-slate-50 rounded-full flex items-center justify-center mb-6"><Monitor class="w-10 h-10 opacity-20" /></div>
-          <h3 class="text-lg font-bold text-slate-800 mb-2">{{ t("posModule.selectATable") }}</h3>
-          <p class="text-sm">{{ t("posModule.tapToView") }}</p>
-        </div>
-        <div v-else style="flex: 1; display: flex; flex-direction: column; overflow: hidden; min-height: 0;">
-          <div class="px-6 py-5 bg-navy text-white">
-            <div class="flex items-center justify-between">
-              <div>
-                <h3 class="text-2xl font-bold">{{ t("posModule.table") }} {{ activeTable?.number }}</h3>
-                <p class="text-sm text-slate-300">{{ t("posModule.zoneLabel") }} {{ activeTable?.zone }}</p>
-              </div>
-              <div class="flex items-center gap-2">
-                <span class="text-xs font-semibold px-2.5 py-1 rounded-lg border whitespace-nowrap" :class="getStatusColor(activeTable.status)">{{ getStatusLabel(activeTable.status) }}</span>
-                <button type="button" :aria-label="t('common.close')" class="text-slate-300 hover:text-white text-2xl leading-none px-2" @click="setActiveTable(null)"><span aria-hidden="true">×</span></button>
-              </div>
-            </div>
-            <div v-if="activeTable.status === 'OCCUPIED'" class="mt-3 flex items-center gap-4 text-sm text-slate-200">
-              <span class="inline-flex items-center gap-1.5"><Users class="w-4 h-4" aria-hidden="true" />{{ activeTable.pax ?? "-" }}/{{ seatsOf(activeTable) }}</span>
-              <span class="inline-flex items-center gap-1.5 font-mono"><Timer class="w-4 h-4" aria-hidden="true" /><span class="sr-only">{{ t("posModule.elapsedTime") }}</span>{{ activeTable.time }}</span>
-            </div>
+      <aside class="w-[30%] min-w-[340px] max-w-[420px] shrink-0 my-4 mr-4 bg-white rounded-2xl shadow-sm flex flex-col overflow-hidden" data-test="table-panel">
+        <div v-if="!activeTable" class="flex-1 flex flex-col p-5">
+          <h3 class="text-lg font-bold text-navy">{{ t("posModule.selectATable") }}</h3>
+          <div class="flex-1 flex items-center justify-center text-center px-6">
+            <p class="text-sm text-slate-400">{{ t("posModule.tapToView") }}</p>
           </div>
-          <div class="p-6 space-y-5 custom-scrollbar" style="flex: 1; overflow-y: auto; min-height: 0;">
-            <div v-if="activeTable.status === 'FREE' || activeTable.status === 'CLEANING'" class="space-y-4">
-              <button v-if="activeTable.status === 'CLEANING'" type="button" @click="cleanTable" class="w-full bg-free-600 hover:bg-free-700 text-white rounded-xl h-14 flex items-center justify-center space-x-3 text-lg font-bold shadow-md transition-all active:scale-95 mb-4">
-                <Sparkles class="w-6 h-6" />
+        </div>
+        <div v-else class="flex-1 flex flex-col overflow-hidden min-h-0">
+          <div class="px-5 py-4 bg-white border-b border-slate-200 flex items-start justify-between gap-3">
+            <div class="min-w-0">
+              <h3 class="text-[26px] leading-tight font-bold text-navy truncate">{{ t("posModule.table") }} {{ activeTable?.number }}</h3>
+              <p class="text-sm text-slate-500 truncate">{{ t("posModule.zoneLabel") }} {{ activeTable?.zone }}</p>
+            </div>
+            <button type="button" :aria-label="t('common.close')" class="shrink-0 w-9 h-9 rounded-lg flex items-center justify-center text-slate-400 hover:bg-slate-100 hover:text-slate-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500" @click="setActiveTable(null)"><X class="w-5 h-5" aria-hidden="true" /></button>
+          </div>
+          <div class="p-5 space-y-3 custom-scrollbar" style="flex: 1; overflow-y: auto; min-height: 0;">
+            <div v-if="activeTable.status === 'FREE' || activeTable.status === 'CLEANING'" class="space-y-3">
+              <button v-if="activeTable.status === 'CLEANING'" type="button" @click="cleanTable" class="w-full bg-emerald-500 hover:bg-emerald-600 text-white rounded-xl h-[52px] flex items-center justify-center gap-2 text-base font-bold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 focus-visible:ring-offset-2">
+                <Sparkles class="w-5 h-5" aria-hidden="true" />
                 <span>{{ t("posModule.cleanDone") }}</span>
               </button>
-              <button type="button" @click="openTable" class="w-full bg-brand-600 hover:bg-brand-700 text-white rounded-xl h-14 flex items-center justify-center space-x-3 text-lg font-bold shadow-md transition-all active:scale-95">
-                <UserPlus class="w-6 h-6" />
+              <template v-if="activeTable.status === 'FREE'">
+              <div class="p-4 rounded-xl border border-slate-200">
+                <p id="open-guests-label" class="text-sm text-slate-500 text-center mb-3">{{ t("posModule.adults") }}</p>
+                <div class="flex items-center justify-center gap-5" role="group" aria-labelledby="open-guests-label">
+                  <button type="button" :disabled="pax <= 1" :aria-label="t('order.decrease')" @click="pax > 1 ? pax-- : null" class="w-11 h-11 rounded-lg border border-slate-200 flex items-center justify-center text-slate-600 hover:bg-slate-50 disabled:opacity-30 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
+                    <Minus class="w-5 h-5" aria-hidden="true" />
+                  </button>
+                  <span class="text-[40px] leading-none font-bold text-navy min-w-[3ch] text-center" aria-live="polite">{{ pax }}</span>
+                  <button type="button" :disabled="pax >= seatsOf(activeTable)" :aria-label="t('order.increase')" @click="incPax" class="w-11 h-11 rounded-lg border border-slate-200 flex items-center justify-center text-slate-600 hover:bg-slate-50 disabled:opacity-30 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
+                    <Plus class="w-5 h-5" aria-hidden="true" />
+                  </button>
+                </div>
+                <p class="mt-3 text-xs text-slate-400 text-center" data-test="capacity">{{ t("posModule.capacity", { n: seatsOf(activeTable) }) }}</p>
+              </div>
+
+              <fieldset class="p-4 rounded-xl border border-slate-200">
+                <legend class="sr-only">{{ t("session.mode") }}</legend>
+                <p class="text-xs text-slate-500 mb-2" aria-hidden="true">{{ t("session.mode") }}</p>
+                <div class="grid grid-cols-2 gap-2">
+                  <label class="flex items-center justify-center text-center px-2 py-2.5 rounded-lg border text-xs font-bold cursor-pointer transition-colors focus-within:ring-2 focus-within:ring-[#6366F1]/40" :class="[openMode === 'BUFFET' ? 'border-[#6366F1] bg-[#6366F1]/10 text-[#4F46E5]' : 'border-slate-200 bg-white text-slate-500', store.tiers.length === 0 ? 'opacity-40 cursor-not-allowed' : '']">
+                    <input v-model="openMode" type="radio" name="open-mode" value="BUFFET" class="sr-only" :disabled="store.tiers.length === 0" />
+                    {{ t("session.buffetOption") }}
+                  </label>
+                  <label class="flex items-center justify-center text-center px-2 py-2.5 rounded-lg border text-xs font-bold cursor-pointer transition-colors focus-within:ring-2 focus-within:ring-[#6366F1]/40" :class="openMode === 'A_LA_CARTE' ? 'border-[#6366F1] bg-[#6366F1]/10 text-[#4F46E5]' : 'border-slate-200 bg-white text-slate-500'">
+                    <input v-model="openMode" type="radio" name="open-mode" value="A_LA_CARTE" class="sr-only" />
+                    {{ t("session.alacarteOption") }}
+                  </label>
+                </div>
+                <div v-if="openMode === 'BUFFET'" class="mt-3">
+                  <label for="tier-select" class="block text-xs text-slate-500 mb-1">{{ t("posModule.buffetTier") }}</label>
+                  <select id="tier-select" v-model="selectedTierId" class="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-sm font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-brand-500">
+                    <option v-for="tier in store.tiers" :key="tier.id" :value="tier.id">{{ t("posModule.tierOption", { name: tier.name, price: tier.price, min: tier.duration }) }}</option>
+                  </select>
+                </div>
+                <p v-else class="mt-3 text-xs text-slate-400">{{ t("session.alacarteHint") }}</p>
+              </fieldset>
+
+              <button type="button" @click="openTable" class="w-full bg-[#6366F1] hover:bg-[#4F46E5] text-white rounded-xl h-[52px] flex items-center justify-center gap-2 text-base font-bold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#6366F1]/50 focus-visible:ring-offset-2">
+                <UserPlus class="w-5 h-5" aria-hidden="true" />
                 <span>{{ t("posModule.openTable") }}</span>
               </button>
-              <div class="grid grid-cols-1 gap-4">
-                <fieldset class="p-4 bg-slate-50 rounded-xl border border-slate-200">
-                  <legend class="sr-only">{{ t("session.mode") }}</legend>
-                  <p class="text-[10px] text-slate-400 mb-2 font-bold uppercase tracking-widest" aria-hidden="true">{{ t("session.mode") }}</p>
-                  <div class="grid grid-cols-2 gap-2">
-                    <label class="flex items-center justify-center text-center px-2 py-3 rounded-lg border-2 text-xs font-bold cursor-pointer transition-colors focus-within:ring-2 focus-within:ring-brand-300" :class="[openMode === 'BUFFET' ? 'border-brand-600 bg-brand-600 text-white' : 'border-slate-200 bg-white text-slate-500', store.tiers.length === 0 ? 'opacity-40 cursor-not-allowed' : '']">
-                      <input v-model="openMode" type="radio" name="open-mode" value="BUFFET" class="sr-only" :disabled="store.tiers.length === 0" />
-                      {{ t("session.buffetOption") }}
-                    </label>
-                    <label class="flex items-center justify-center text-center px-2 py-3 rounded-lg border-2 text-xs font-bold cursor-pointer transition-colors focus-within:ring-2 focus-within:ring-brand-300" :class="openMode === 'A_LA_CARTE' ? 'border-brand-600 bg-brand-600 text-white' : 'border-slate-200 bg-white text-slate-500'">
-                      <input v-model="openMode" type="radio" name="open-mode" value="A_LA_CARTE" class="sr-only" />
-                      {{ t("session.alacarteOption") }}
-                    </label>
-                  </div>
-                  <div v-if="openMode === 'BUFFET'" class="mt-3">
-                    <label for="tier-select" class="block text-[10px] text-slate-400 mb-1 font-bold uppercase tracking-widest">{{ t("posModule.buffetTier") }}</label>
-                    <select id="tier-select" v-model="selectedTierId" class="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-sm font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-brand-500">
-                      <option v-for="tier in store.tiers" :key="tier.id" :value="tier.id">{{ t("posModule.tierOption", { name: tier.name, price: tier.price, min: tier.duration }) }}</option>
-                    </select>
-                  </div>
-                  <p v-else class="mt-3 text-[11px] text-slate-500">{{ t("session.alacarteHint") }}</p>
-                </fieldset>
-
-                <div class="p-4 bg-slate-50 rounded-xl border border-slate-200">
-                  <p id="open-guests-label" class="text-[10px] text-slate-400 mb-2 font-bold uppercase tracking-widest">{{ t("posModule.adults") }}</p>
-                  <div class="flex items-center justify-between bg-white p-2 rounded-lg border border-slate-100" role="group" aria-labelledby="open-guests-label">
-                      <button type="button" :disabled="pax <= 1" :aria-label="t('order.decrease')" @click="pax > 1 ? pax-- : null" class="w-10 h-10 rounded-lg flex items-center justify-center text-slate-400 hover:text-brand-600 transition-colors disabled:opacity-30">
-                        <Minus class="w-5 h-5" aria-hidden="true" />
-                      </button>
-                      <span class="text-2xl font-bold text-slate-800" aria-live="polite">{{ pax }}</span>
-                      <button type="button" :disabled="pax >= seatsOf(activeTable)" :aria-label="t('order.increase')" @click="incPax" class="w-10 h-10 rounded-lg flex items-center justify-center text-slate-400 hover:text-brand-600 transition-colors disabled:opacity-30">
-                        <Plus class="w-5 h-5" aria-hidden="true" />
-                      </button>
-                  </div>
-                  <p class="mt-2 text-[11px] font-bold text-slate-500" data-test="capacity">{{ t("posModule.capacity", { n: seatsOf(activeTable) }) }}</p>
-                </div>
-              </div>
+              </template>
             </div>
-            <div v-else-if="activeTable.status === 'OCCUPIED'" class="space-y-4">
-              <div class="flex flex-wrap items-center gap-2">
-                <span class="inline-flex items-center gap-1.5 text-xs font-bold px-2.5 py-1 rounded-lg" :class="activeTable.mode === 'BUFFET' ? 'bg-free-600 text-white' : 'bg-slate-700 text-white'">
-                  <Utensils class="w-3.5 h-3.5" aria-hidden="true" />
-                  {{ activeTable.mode === "BUFFET" ? `${t("session.buffet")} · ${activeTable.tierName ?? ""}` : t("session.alacarte") }}
-                </span>
-                <span v-if="remaining !== null" class="inline-flex items-center gap-1.5 text-xs font-bold px-2.5 py-1 rounded-lg" :class="remaining === 0 ? 'bg-clean-600 text-white' : 'bg-brand-50 text-brand-700 border border-brand-200'">
-                  <Timer class="w-3.5 h-3.5" aria-hidden="true" />
-                  {{ remaining === 0 ? t("session.timeUp") : t("session.remaining", { time: formatDuration(remaining) }) }}
-                </span>
-              </div>
+            <div v-else-if="activeTable.status === 'OCCUPIED'" class="space-y-3">
+              <p v-if="activeTable.mode === 'BUFFET' || remaining !== null" class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500" data-test="session-info">
+                <span class="inline-flex items-center gap-1"><Utensils class="w-3.5 h-3.5" aria-hidden="true" />{{ activeTable.mode === "BUFFET" ? `${t("session.buffet")} · ${activeTable.tierName ?? ""}` : t("session.alacarte") }}</span>
+                <span v-if="remaining !== null" class="inline-flex items-center gap-1" :class="remaining === 0 ? 'text-red-600 font-semibold' : ''"><Timer class="w-3.5 h-3.5" aria-hidden="true" />{{ remaining === 0 ? t("session.timeUp") : t("session.remaining", { time: formatDuration(remaining) }) }}</span>
+              </p>
+              <div v-else class="text-xs text-slate-500 inline-flex items-center gap-1"><Utensils class="w-3.5 h-3.5" aria-hidden="true" />{{ t("session.alacarte") }}</div>
               <div v-if="activeTable.groupId" class="p-3 rounded-xl bg-teal-50 border border-teal-100 flex items-center justify-between gap-2" data-test="group-info">
                 <p class="text-xs font-bold text-teal-800 flex items-center gap-1.5"><Link2 class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />{{ t("posModule.groupWith", { tables: groupMates.map((x) => x.number).join(", ") }) }}</p>
                 <button type="button" class="shrink-0 flex items-center gap-1 text-[11px] font-bold px-2.5 py-1.5 rounded-lg bg-white border border-teal-200 text-teal-700 hover:bg-teal-100" @click="ungroup"><Unlink class="w-3 h-3" aria-hidden="true" />{{ t("posModule.ungroup") }}</button>
@@ -523,78 +514,82 @@ const cleanTable = async () => {
                 <span class="underline">{{ t("order.openQueue") }}</span>
               </router-link>
 
-              <!-- สรุปรายการอาหาร -->
-              <section class="rounded-2xl border border-slate-200 bg-white overflow-hidden" aria-labelledby="order-summary-h">
-                <div class="flex justify-between items-center px-4 py-3 bg-slate-50 border-b border-slate-200">
-                  <h4 id="order-summary-h" class="text-sm font-bold text-navy">{{ t("posModule.orderSummary") }}</h4>
-                  <span class="text-sm text-slate-500">{{ t("posModule.totalLabel") }} <span class="text-lg font-bold text-navy">฿{{ orderTotal }}</span></span>
+              <!-- customer ordering link / QR -->
+              <div class="p-4 bg-[#EDE9FE] rounded-xl flex flex-col items-center">
+                <p class="text-sm font-bold text-[#5B21B6] mb-3">{{ t("posModule.customerOrdering") }}</p>
+                <div class="bg-white p-2 rounded-lg mb-3">
+                  <qrcode-vue v-if="activeTable.sessionId" :value="`${frontendCustomerUrl}/table/${activeTable.sessionId}`" :size="110" level="H" render-as="svg" />
                 </div>
-                <div v-if="activeTable?.orders && activeTable?.orders.length > 0" class="px-4 py-3 space-y-2 max-h-48 overflow-y-auto">
-                  <div v-for="item in activeTable?.orders" :key="item.key" class="flex justify-between text-sm text-slate-700">
-                    <span class="truncate pr-2 w-3/4"><span class="font-bold text-brand-700">{{ item.qty }}x</span> {{ item.name }}</span>
-                    <span class="text-slate-600">{{ item.isBuffetItem ? t("queue.buffet") : `฿${item.total}` }}</span>
-                  </div>
-                </div>
-                <div v-else class="text-sm text-slate-500 py-5 text-center">{{ t("posModule.noItemsOrdered") }}</div>
-              </section>
-
-              <button type="button" @click="goToOrderList" class="w-full bg-orange-600 hover:bg-orange-700 text-white rounded-xl h-14 font-bold text-base shadow-md transition-all active:scale-95 flex items-center justify-center gap-2">
-                <ClipboardList class="w-5 h-5" aria-hidden="true" /><span>{{ t("posModule.manageOrders") }}</span>
-              </button>
-              <button type="button" @click="openCheckout" class="w-full bg-brand-600 hover:bg-brand-700 text-white rounded-xl h-14 flex items-center justify-center gap-2 shadow-md transition-all active:scale-95 font-bold text-base">
-                <Receipt class="w-5 h-5" aria-hidden="true" />
-                <span>{{ t("posModule.pay") }}</span>
-              </button>
-
-              <div class="grid grid-cols-3 gap-2">
-                <button type="button" class="flex flex-col items-center justify-center gap-1 py-3 px-1 text-xs font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-xl transition-all active:scale-95" @click="handleMoveTableClick">
-                  <ArrowRightLeft class="w-5 h-5 text-brand-600" aria-hidden="true" />
-                  <span>{{ t('posModule.moveTable') }}</span>
-                </button>
-                <button type="button" class="flex flex-col items-center justify-center gap-1 py-3 px-1 text-xs font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-xl transition-all active:scale-95" @click="handleCombineTableClick">
-                  <GitMerge class="w-5 h-5 text-teal-600" aria-hidden="true" />
-                  <span>{{ t('posModule.combineTable') }}</span>
-                </button>
-                <button type="button" class="flex flex-col items-center justify-center gap-1 py-3 px-1 text-xs font-bold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-xl transition-all active:scale-95" @click="handleCombineBillClick">
-                  <Library class="w-5 h-5 text-busy-600" aria-hidden="true" />
-                  <span>{{ t('posModule.combineBill') }}</span>
-                </button>
-              </div>
-
-              <div v-if="canCloseEmpty" class="pt-2 border-t border-slate-100">
-                <button type="button" class="w-full flex items-center justify-center gap-2 h-12 rounded-xl border-2 border-slate-300 text-slate-700 font-bold text-sm hover:bg-slate-50 transition-all" data-test="close-empty" @click="showCloseModal = true">
-                  <DoorClosed class="w-5 h-5" aria-hidden="true" />{{ t("posModule.closeTable") }}
-                </button>
-                <p class="mt-2 text-[11px] text-slate-500 leading-snug">{{ t("posModule.closeTableExplain") }}</p>
-              </div>
-
-              <!-- guests on this open table: 1..seats -->
-              <div class="p-4 bg-slate-50 rounded-xl border border-slate-200">
-                <div class="flex items-center justify-between mb-2">
-                  <p id="edit-guests-label" class="text-xs text-slate-600 font-bold flex items-center gap-1"><Pencil class="w-3 h-3" aria-hidden="true" />{{ t("posModule.editGuests") }}</p>
-                  <span class="text-[11px] font-semibold text-slate-500">{{ t("posModule.capacity", { n: seatsOf(activeTable) }) }}</span>
-                </div>
-                <div class="flex items-center gap-2">
-                  <div class="flex-1 flex items-center justify-between bg-white p-1.5 rounded-lg border border-slate-200" role="group" aria-labelledby="edit-guests-label">
-                    <button type="button" :disabled="editPax <= 1" :aria-label="t('order.decrease')" class="w-9 h-9 rounded-lg flex items-center justify-center text-slate-500 hover:text-brand-600 disabled:opacity-30" @click="editPax > 1 ? editPax-- : null"><Minus class="w-4 h-4" aria-hidden="true" /></button>
-                    <span class="text-xl font-bold text-navy" aria-live="polite" data-test="edit-pax">{{ editPax }}</span>
-                    <button type="button" :disabled="editPax >= seatsOf(activeTable)" :aria-label="t('order.increase')" class="w-9 h-9 rounded-lg flex items-center justify-center text-slate-500 hover:text-brand-600 disabled:opacity-30" @click="incEditPax"><Plus class="w-4 h-4" aria-hidden="true" /></button>
-                  </div>
-                  <button type="button" :disabled="!paxChanged" class="px-4 h-12 rounded-lg bg-brand-600 text-white text-sm font-bold hover:bg-brand-700 disabled:opacity-40 disabled:cursor-not-allowed" @click="savePax">{{ t("posModule.saveGuests") }}</button>
-                </div>
-              </div>
-
-              <!-- table QR card (below the actions) -->
-              <div class="p-5 bg-brand-50 rounded-2xl border border-brand-100 flex flex-col items-center">
-                <p class="text-xs font-bold text-brand-800 mb-3">{{ t("posModule.customerOrdering") }}</p>
-                <div class="bg-white p-3 rounded-xl shadow-sm mb-3 border border-brand-100">
-                  <qrcode-vue v-if="activeTable.sessionId" :value="`${frontendCustomerUrl}/table/${activeTable.sessionId}`" :size="120" level="H" render-as="svg" />
-                </div>
-                <button type="button" @click="handlePrintQr" class="w-full flex items-center justify-center space-x-2 py-2 px-4 bg-brand-600 text-white rounded-lg hover:bg-brand-700 transition-all font-bold text-sm shadow-sm">
+                <button type="button" @click="handlePrintQr" class="w-full h-10 flex items-center justify-center gap-2 bg-emerald-500 text-white rounded-lg hover:bg-emerald-600 transition-colors font-bold text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 focus-visible:ring-offset-2">
                   <Printer class="w-4 h-4" aria-hidden="true" />
                   <span>{{ t("posModule.checkout.printQr") }}</span>
                 </button>
-                <p class="text-[11px] text-brand-800 mt-2 text-center">{{ t("posModule.checkout.printQrSub") }}</p>
+                <p class="text-[11px] text-[#5B21B6]/80 mt-2 text-center">{{ t("posModule.checkout.printQrSub") }}</p>
+              </div>
+
+              <div class="grid grid-cols-2 gap-3">
+                <button type="button" class="h-12 flex items-center justify-center gap-2 text-sm font-bold text-[#4F46E5] bg-[#6366F1]/10 hover:bg-[#6366F1]/20 rounded-xl transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#6366F1]/50" @click="handleMoveTableClick">
+                  <ArrowRightLeft class="w-4 h-4" aria-hidden="true" />
+                  <span>{{ t('posModule.moveTable') }}</span>
+                </button>
+                <button type="button" class="h-12 flex items-center justify-center gap-2 text-sm font-bold text-emerald-600 bg-emerald-500/10 hover:bg-emerald-500/20 rounded-xl transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400" @click="handleCombineTableClick">
+                  <GitMerge class="w-4 h-4" aria-hidden="true" />
+                  <span>{{ t('posModule.combineTable') }}</span>
+                </button>
+              </div>
+              <button type="button" class="w-full h-12 flex items-center justify-center gap-2 text-sm font-bold text-pink-600 bg-pink-500/10 hover:bg-pink-500/20 rounded-xl transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-pink-400" @click="handleCombineBillClick">
+                <Library class="w-4 h-4" aria-hidden="true" />
+                <span>{{ t('posModule.combineBill') }}</span>
+              </button>
+
+              <!-- สรุปรายการอาหาร -->
+              <section class="rounded-xl border border-slate-200 bg-white p-4" aria-labelledby="order-summary-h">
+                <div class="flex justify-between items-center">
+                  <h4 id="order-summary-h" class="text-sm font-bold text-navy">{{ t("posModule.orderSummary") }}</h4>
+                  <span class="text-sm font-bold text-navy"><span class="sr-only">{{ t("posModule.totalLabel") }} </span>฿{{ orderTotal }}</span>
+                </div>
+                <div v-if="activeTable?.orders && activeTable?.orders.length > 0" class="mt-3 space-y-1.5">
+                  <div v-for="item in visibleOrders" :key="item.key" class="flex justify-between gap-2 text-sm text-slate-500">
+                    <span class="truncate">{{ item.qty }}× {{ item.name }}</span>
+                    <span class="font-bold text-navy shrink-0">{{ item.isBuffetItem ? t("queue.buffet") : `฿${item.total}` }}</span>
+                  </div>
+                  <p v-if="hiddenOrderCount > 0" class="text-xs text-slate-400 pt-1">{{ t("posModule.moreItems", { n: hiddenOrderCount }) }}</p>
+                </div>
+                <p v-else class="mt-3 text-sm text-slate-400 text-center py-2">{{ t("posModule.noItemsOrdered") }}</p>
+              </section>
+
+              <button type="button" @click="goToOrderList" class="w-full bg-amber-500 hover:bg-amber-600 text-white rounded-xl h-[52px] font-bold text-base transition-colors flex items-center justify-center gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 focus-visible:ring-offset-2">
+                <Utensils class="w-5 h-5" aria-hidden="true" /><span>{{ t("posModule.manageOrders") }}</span>
+              </button>
+              <button v-if="hasOrderedItems" type="button" @click="openCheckout" class="w-full bg-emerald-500 hover:bg-emerald-600 text-white rounded-xl h-[52px] flex items-center justify-center gap-2 transition-colors font-bold text-base focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 focus-visible:ring-offset-2">
+                <Receipt class="w-5 h-5" aria-hidden="true" />
+                <span>{{ t("posModule.pay") }}</span>
+              </button>
+              <template v-else>
+                <div class="grid gap-3" :class="canCloseEmpty ? 'grid-cols-2' : 'grid-cols-1'">
+                  <button v-if="canCloseEmpty" type="button" class="h-[52px] flex items-center justify-center gap-2 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-600 font-bold text-base transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400" data-test="close-empty" @click="showCloseModal = true">
+                    <DoorClosed class="w-5 h-5" aria-hidden="true" /><span>{{ t("posModule.closeTable") }}</span>
+                  </button>
+                  <button type="button" @click="openCheckout" class="h-[52px] bg-emerald-500 hover:bg-emerald-600 text-white rounded-xl flex items-center justify-center gap-2 transition-colors font-bold text-base focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 focus-visible:ring-offset-2">
+                    <Receipt class="w-5 h-5" aria-hidden="true" />
+                    <span>{{ t("posModule.pay") }}</span>
+                  </button>
+                </div>
+                <p v-if="canCloseEmpty" class="text-[11px] text-slate-400 leading-snug">{{ t("posModule.closeTableExplain") }}</p>
+              </template>
+
+              <!-- guests on this open table: 1..seats -->
+              <div class="p-4 rounded-xl border border-slate-200">
+                <p id="edit-guests-label" class="text-sm text-slate-500 text-center mb-2">{{ t("posModule.adults") }}</p>
+                <div class="flex items-center justify-center gap-4" role="group" aria-labelledby="edit-guests-label">
+                  <button type="button" :disabled="editPax <= 1" :aria-label="t('order.decrease')" class="w-11 h-11 rounded-lg border border-slate-200 flex items-center justify-center text-slate-600 hover:bg-slate-50 disabled:opacity-30 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500" @click="editPax > 1 ? editPax-- : null"><Minus class="w-4 h-4" aria-hidden="true" /></button>
+                  <span class="text-[32px] leading-none font-bold text-navy min-w-[3ch] text-center" aria-live="polite" data-test="edit-pax">{{ editPax }}</span>
+                  <button type="button" :disabled="editPax >= seatsOf(activeTable)" :aria-label="t('order.increase')" class="w-11 h-11 rounded-lg border border-slate-200 flex items-center justify-center text-slate-600 hover:bg-slate-50 disabled:opacity-30 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500" @click="incEditPax"><Plus class="w-4 h-4" aria-hidden="true" /></button>
+                </div>
+                <div class="mt-3 flex items-center justify-between gap-2">
+                  <span class="text-xs text-slate-400">{{ t("posModule.capacity", { n: seatsOf(activeTable) }) }}</span>
+                  <button type="button" :disabled="!paxChanged" class="px-4 h-9 rounded-lg bg-slate-700 text-white text-sm font-bold hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-400 focus-visible:ring-offset-2" @click="savePax">{{ t("posModule.saveGuests") }}</button>
+                </div>
               </div>
             </div>
           </div>

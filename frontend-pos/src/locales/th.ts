@@ -26,6 +26,7 @@ export default {
     buffetTier: "ระดับแพ็กเกจ",
     orderSummary: "สรุปรายการอาหาร",
     manageOrders: "จัดการรายการอาหาร",
+    moreItems: "และอีก {n} รายการ...",
     noItemsOrdered: "ยังไม่มีรายการสั่งอาหาร",
     elapsedTime: "เวลาที่นั่ง",
     sentOrders: "รายการที่สั่งไปแล้ว",

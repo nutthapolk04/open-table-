@@ -26,6 +26,7 @@ export default {
     buffetTier: "Buffet Tier",
     orderSummary: "Order Summary",
     manageOrders: "Manage Orders",
+    moreItems: "and {n} more items...",
     noItemsOrdered: "No items ordered yet",
     elapsedTime: "Elapsed Time",
     sentOrders: "Sent Orders",
