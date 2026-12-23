@@ -111,22 +111,8 @@ exports.runSeed = async (req, res) => {
             }
         });
 
-        // Ensure demo session for Vercel demo URL
-        const firstTable = await prisma.table.findFirst();
-        if (firstTable) {
-            await prisma.session.upsert({
-                where: { id: 'demo' },
-                update: { status: 'ACTIVE' },
-                create: {
-                    id: 'demo',
-                    tableId: firstTable.id,
-                    tierId: tierStandard.id,
-                    customerCount: 2,
-                    token: 'demo-token',
-                    status: 'ACTIVE'
-                }
-            });
-        }
+        // No demo session here: a session created without opening its table leaves the table FREE but
+        // unopenable (409 TABLE_OCCUPIED) and its buffet clock expired. Open tables from the POS instead.
 
         res.json({ message: 'Production data seeded successfully (Upserted)' });
     } catch (error) {
