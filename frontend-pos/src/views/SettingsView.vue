@@ -145,6 +145,7 @@ const selectTab = (tab: any) => activeTab.value = tab;
           <ChevronRight v-if="activeTab === 'tiers'" class="ml-auto w-4 h-4" />
         </button>
         <button 
+          v-if="FEATURES.menuEditorTab"
           @click="selectTab('menu')"
           :class="activeTab === 'menu' ? 'bg-brand-50 text-brand-600' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'"
           class="flex items-center space-x-3 px-4 py-3 rounded-xl transition-all font-bold text-sm tracking-wide"
@@ -284,7 +285,7 @@ const selectTab = (tab: any) => activeTab.value = tab;
           </section>
         </div>
 
-        <div v-if="activeTab === 'menu'" class="space-y-12 animate-in fade-in slide-in-from-bottom-2 duration-300">
+        <div v-if="FEATURES.menuEditorTab && activeTab === 'menu'" class="space-y-12 animate-in fade-in slide-in-from-bottom-2 duration-300">
             <h2 class="text-4xl font-bold text-slate-800 opacity-20  tracking-[0.2em] py-24 text-center">{{ t('settings.menuSoon') }}</h2>
         </div>
 

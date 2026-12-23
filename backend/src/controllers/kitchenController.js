@@ -96,7 +96,8 @@ exports.setMenuKitchen = async (req, res) => {
 exports.listKitchenItems = async (req, res) => {
     const prisma = req.app.get('prisma');
     try {
-        const where = { status: { in: [ITEM_STATUS.COOKING, ITEM_STATUS.SENDING] } };
+        // Items of closed sessions never show: a closed table has nothing left to cook.
+        const where = { status: { in: [ITEM_STATUS.COOKING, ITEM_STATUS.SENDING] }, order: { session: { status: { not: 'CLOSED' } } } };
         if (typeof req.query.kitchenId === 'string' && req.query.kitchenId) {
             where.kitchenId = req.query.kitchenId === 'none' ? null : req.query.kitchenId;
         }

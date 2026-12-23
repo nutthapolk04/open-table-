@@ -8,4 +8,6 @@ export const FEATURES = {
   billsPage: false,
   /** "บิล (Bill)" tab in settings (VAT, service charge, receipt header). */
   billSettingsTab: false,
+  /** "เมนูและหมวดหมู่" settings tab: placeholder only, UPOS owns the menu. */
+  menuEditorTab: false,
 } as const;
